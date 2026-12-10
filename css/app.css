@@ -206,6 +206,9 @@ main#view { min-width: 0; min-height: 60vh; }
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
 .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; padding-bottom: 2px; }
 .chips::-webkit-scrollbar { display: none; }
+/* With a mouse there is no swipe and the scrollbar is hidden, so chips past the edge could not be reached:
+   they wrap onto more lines instead. Touch screens keep the single swipeable row. */
+@media (hover: hover) and (pointer: fine) { .chips { flex-wrap: wrap; overflow: visible; } }
 .chip {
   flex: none; display: inline-flex; align-items: center; gap: 7px; height: 36px; padding: 0 13px;
   border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--muted);

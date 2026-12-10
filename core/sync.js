@@ -2,7 +2,7 @@
 // and the live loop that keeps today's scores fresh.
 // No Node imports: the phone app runs this too. Every function takes the feed's fetchJson.
 import { LEAGUES, LEAGUE_IDS, TIMING } from './leagues.js';
-import { normMatch } from './normalize.js';
+import { normMatch, statusOf } from './normalize.js';
 
 const MAX_PAGES = 60;
 const seasonMax = (games) => games.reduce((s, g) => Math.max(s, g.seasonNum ?? -1), -1);
@@ -101,9 +101,17 @@ export async function syncAll(store, { fetchJson, log = console.log } = {}) {
 }
 
 /** Raw game detail with a TTL that fits its state. */
-export async function fetchGameRaw(id, status, { fetchJson } = {}) {
+export async function fetchGameRaw(id, status, { fetchJson, now = Date.now() } = {}) {
   const ttlMs = status === 'live' ? 10_000 : status === 'finished' ? 24 * 3600_000 : 30 * 60_000;
-  return fetchJson('/web/game/', { gameId: id }, { ttlMs });
+  const r = await fetchJson('/web/game/', { gameId: id }, { ttlMs });
+  // Highlights arrive hours after full-time: a recent finished game without one is asked again every 20 minutes.
+  const g = r.data?.game;
+  if (!g || g.video || statusOf(g) !== 'finished' || now - Date.parse(g.startTime) > 2 * 24 * 3600_000) return r;
+  if (now - r.fetchedAt < 20 * 60_000) return r;
+  try {
+    const again = await fetchJson('/web/game/', { gameId: id }, { ttlMs: 20 * 60_000 });
+    return again.stale ? r : again;
+  } catch { return r; }
 }
 
 /**

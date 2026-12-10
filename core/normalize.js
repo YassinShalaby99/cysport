@@ -193,6 +193,13 @@ function performer(p) {
 }
 
 /** MatchDetail = Match + everything the match page shows. */
+/** The feed's highlights video, when it is a YouTube video with a well-formed id. */
+function youtubeVideo(v) {
+  if (!v || !/^[A-Za-z0-9_-]{11}$/.test(v.id || '')) return null;
+  if (!/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(v.url || '')) return null;
+  return { id: v.id };
+}
+
 export function normDetail(g, statsJson = null, h2hJson = null) {
   const base = normMatch(g);
   const members = new Map((g.members || []).map((m) => [m.id, m]));
@@ -259,6 +266,7 @@ export function normDetail(g, statsJson = null, h2hJson = null) {
     h2h: (h2hJson?.game?.h2hGames || []).map(normMatch),
     ht,
     winDescription: g.winDescription || null,
+    video: youtubeVideo(g.video),
     playTime: g.actualPlayTime?.title || null,
   };
 }

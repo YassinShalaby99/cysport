@@ -4,6 +4,7 @@ import { html, ic, img, mount, matchRow, emptyState, errorState, skeleton, toast
 import { isFav, toggleFav } from '../prefs.js';
 import { pitch, squadLists, kitColors } from '../pitch.js';
 import { standingsTable } from '../tables.js';
+import { highlightsBlock, openPlayer } from '../highlights.js';
 
 const TABS = [
   ['summary', 'التفاصيل', 'info'],
@@ -304,8 +305,12 @@ export async function render(el, params, ctx) {
     if (body) mount(body, (PANES[tab] || summaryPane)());
   }
 
+  // The highlights sit above the tabs: seen whichever tab a finished game opens on, and a video keeps playing across tabs.
+  const playing = () => Boolean(el.querySelector('#hl iframe'));
+
   function drawAll() {
-    mount(el, html`${hero()}${tabsBar()}<div id="paneBody" class="pane"></div>`);
+    mount(el, html`${hero()}${highlightsBlock(d)}${tabsBar()}<div id="paneBody" class="pane"></div>`);
+    el.querySelector('.hl-play')?.addEventListener('click', (e) => openPlayer(e.currentTarget));
     drawBody();
     ensureStandings();
     ensureNews();
@@ -324,6 +329,8 @@ export async function render(el, params, ctx) {
       await load(true);
       if (!ctx.alive()) return;
       has.events = d.events.length > 0; has.lineups = Boolean(d.lineups); has.stats = d.stats.length > 0;
+      // Data refreshes come often on match days; redrawing now would stop the video.
+      if (!manual && playing()) return;
       const after = `${d.status}|${d.homeScore}|${d.awayScore}|${d.events.length}`;
       const y = window.scrollY;
       drawAll();
