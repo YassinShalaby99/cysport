@@ -45,6 +45,7 @@ export function createSyncQueue({
       running = id;
       try {
         const { season, matches } = await syncLeague(id);
+        store.pruneLeagueSeason(id, season);
         store.upsert(matches);
         forced.delete(id);
         store.setMeta(id, { season, count: matches.length, syncedAt: new Date(now()).toISOString(), error: null });

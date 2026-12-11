@@ -9,7 +9,7 @@ export async function render(el, _params, ctx) {
   let leagues; let groups;
   try {
     [leagues, groups] = await Promise.all([get('/api/leagues', { maxAgeMs: 30_000 }), get('/api/groups', { maxAgeMs: 3600_000 })]);
-  } catch (err) { mount(el, errorState(err)); return null; }
+  } catch (err) { if (ctx.alive()) mount(el, errorState(err)); return null; }
   if (!ctx.alive()) return null;
   const total = leagues.reduce((s, l) => s + l.count, 0);
   const card = (l) => html`<a class="league-card ${l.count ? '' : 'empty'}" href="#/league/${l.id}" style="--lg:${l.accent}">

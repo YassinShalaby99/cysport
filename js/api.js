@@ -29,6 +29,8 @@ export async function getRaw(path, { maxAgeMs = 8000, force = false } = {}) {
   if (res.ok && body.ok) {
     cache.set(path, { t: Date.now(), body });
     state.stale = Boolean(body.stale);
+  } else if (body && typeof body === 'object' && body.status == null) {
+    return { ...body, status: res.status };
   }
   return body;
 }
@@ -99,7 +101,9 @@ export function relDay(key) {
 }
 /** "منذ 5 د" / "منذ 3 س" / "منذ يومين" for recent times, the date after a week. */
 export function ago(iso, now = Date.now()) {
-  const min = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+  const ts = Date.parse(iso);
+  if (!Number.isFinite(ts)) return '';
+  const min = Math.max(0, Math.round((now - ts) / 60_000));
   if (min < 1) return 'الآن';
   if (min < 60) return `منذ ${min} د`;
   const h = Math.floor(min / 60);

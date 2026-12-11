@@ -1,8 +1,9 @@
 // Team page: next match, fixtures, results, standings, squad.
 import { get } from '../api.js';
-import { html, ic, img, mount, matchRow, emptyState, errorState, skeleton, toast, formPills, newsBlock } from '../ui.js';
+import { html, ic, img, mount, matchRow, emptyState, errorState, skeleton, toast, formPills, newsBlock, scrollActiveTab } from '../ui.js';
 import { isFav, toggleFav } from '../prefs.js';
 import { standingsTable } from '../tables.js';
+import { STANDALONE } from '../runtime.js';
 
 const TABS = [['fixtures', 'المباريات القادمة', 'calendar'], ['results', 'النتائج', 'list'], ['table', 'الترتيب', 'table'], ['squad', 'اللاعبون', 'users'], ['news', 'الأخبار', 'news']];
 
@@ -13,12 +14,12 @@ export async function render(el, params, ctx) {
   try {
     d = await get(`/api/team/${params.id}`, { maxAgeMs: 30_000 });
   } catch (err) {
-    mount(el, /not found/.test(err.message) ? emptyState('shirt', 'الفريق غير موجود', '', html`<a class="btn" href="#/search">ابحث عن فريق</a>`) : errorState(err));
+    if (ctx.alive()) mount(el, /not found/.test(err.message) ? emptyState('shirt', 'الفريق غير موجود', '', html`<a class="btn" href="#/search">ابحث عن فريق</a>`) : errorState(err));
     return null;
   }
   if (!ctx.alive()) return null;
 
-  const t = d.team;
+  let t = d.team;
   ctx.setTitle(t.name);
   const upcoming = () => d.matches.filter((m) => m.status === 'scheduled' || m.status === 'live' || m.status === 'suspended');
   const results = () => d.matches.filter((m) => m.status === 'finished' || m.status === 'postponed' || m.status === 'cancelled').reverse();
@@ -61,9 +62,9 @@ export async function render(el, params, ctx) {
   function resultsPane() {
     const list = results();
     if (!list.length) return emptyState('list', 'لا توجد نتائج بعد هذا الموسم', '');
-    const w = list.filter((m) => (m.home.id === t.id ? m.winner === 'home' : m.winner === 'away')).length;
-    const dr = list.filter((m) => m.winner === 'draw').length;
-    const l = list.filter((m) => m.status === 'finished').length - w - dr;
+    const w = list.filter((m) => m.status === 'finished' && (m.home.id === t.id ? m.winner === 'home' : m.winner === 'away')).length;
+    const dr = list.filter((m) => m.status === 'finished' && m.winner === 'draw').length;
+    const l = list.filter((m) => m.status === 'finished' && (m.home.id === t.id ? m.winner === 'away' : m.winner === 'home')).length;
     const gf = list.reduce((s, m) => s + (m.home.id === t.id ? m.homeScore || 0 : m.awayScore || 0), 0);
     const ga = list.reduce((s, m) => s + (m.home.id === t.id ? m.awayScore || 0 : m.homeScore || 0), 0);
     return html`<div class="summary">
@@ -124,10 +125,11 @@ export async function render(el, params, ctx) {
 
   function drawAll() {
     mount(el, html`${heroHtml()}${tabsHtml()}<div id="tbody" class="pane"></div>`);
+    scrollActiveTab(el);
     drawPane();
     el.querySelector('#favBtn').addEventListener('click', () => {
       const on = toggleFav(t);
-      toast(on ? `تمت إضافة ${t.name} للمفضلة، وستصلك تنبيهات مبارياته` : `تمت إزالة ${t.name} من المفضلة`);
+      toast(on ? (STANDALONE ? `تمت إضافة ${t.name} للمفضلة` : `تمت إضافة ${t.name} للمفضلة، وستصلك تنبيهات مبارياته`) : `تمت إزالة ${t.name} من المفضلة`);
       drawAll();
     });
   }
@@ -137,11 +139,13 @@ export async function render(el, params, ctx) {
     update(p) {
       tab = pick(p.tab || 'fixtures');
       el.querySelectorAll('#ttabs a').forEach((a) => a.classList.toggle('on', a.getAttribute('href').endsWith(`/${tab}`)));
+      scrollActiveTab(el);
       drawPane();
     },
     async refresh() {
       try {
         d = await get(`/api/team/${params.id}`, { force: true });
+        t = d.team;
         if (tab === 'table') await loadStandings(true); else standings = null;
         if (ctx.alive()) drawAll();
       } catch { /* keep */ }

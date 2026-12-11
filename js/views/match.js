@@ -1,10 +1,13 @@
 // Match page: hero + tabs (details, events, lineups, stats, h2h, table).
 import { get, fmtTime, fmtDay, pad } from '../api.js';
-import { html, ic, img, mount, matchRow, emptyState, errorState, skeleton, toast, formPills, statusBadge, playerLink, newsList } from '../ui.js';
+import { html, ic, img, mount, matchRow, emptyState, errorState, skeleton, toast, formPills, statusBadge, playerLink, newsList, scrollActiveTab } from '../ui.js';
 import { isFav, toggleFav } from '../prefs.js';
+import { STANDALONE } from '../runtime.js';
 import { pitch, squadLists, kitColors } from '../pitch.js';
 import { standingsTable } from '../tables.js';
 import { highlightsBlock, openPlayer } from '../highlights.js';
+import { watchBlock, wireWatchBlock } from '../broadcast.js';
+import { liveTrackerCard, wireLiveTracker, shotTrackerBlock, wireShotTracker } from '../tracker.js';
 
 const TABS = [
   ['summary', 'التفاصيل', 'info'],
@@ -51,11 +54,16 @@ export async function render(el, params, ctx) {
   let tab = params.tab;
   let standings = null;
   let standingsErr = false;
+  let hasYtKey = false;
 
   mount(el, skeleton(3));
   const load = async (force = false) => { d = await get(`/api/match/${params.id}`, { force, maxAgeMs: 8000 }); };
   try {
-    await load();
+    const [prefsInfo] = await Promise.all([
+      get('/api/prefs', { maxAgeMs: 60_000 }).catch(() => null),
+      load(),
+    ]);
+    hasYtKey = Boolean(prefsInfo?.youtube?.set);
     if (ctx.alive()) ctx.setTitle(`${d.home.name} × ${d.away.name}`);
   } catch (err) {
     if (ctx.alive()) mount(el, /not found/.test(err.message) ? emptyState('ball', 'المباراة غير موجودة', 'ربما تم حذفها أو تغيير رقمها.', html`<a class="btn" href="#/">العودة للمباريات</a>`) : errorState(err));
@@ -64,9 +72,10 @@ export async function render(el, params, ctx) {
   if (!ctx.alive()) return null;
 
   const defaultTab = () => (d.status === 'scheduled' || d.status === 'postponed' || (!d.events.length && !d.stats.length) ? 'summary' : 'events');
-  tab = tab || defaultTab();
-
   const league = () => ({ ...ctx.league(d.leagueId), ...(d.league || {}) });
+  const visibleTabs = () => TABS.filter(([k]) => k !== 'table' || league().table !== false);
+  const pickTab = (t) => (visibleTabs().some(([k]) => k === t) ? t : defaultTab());
+  tab = pickTab(tab);
 
   // ---------- hero ----------
   function hero() {
@@ -113,12 +122,12 @@ export async function render(el, params, ctx) {
     summary: true,
     events: d.events.length > 0,
     lineups: Boolean(d.lineups),
-    stats: d.stats.length > 0,
+    stats: d.stats.length > 0 || (d.shots?.length > 0),
     h2h: d.h2h.length > 0 || d.form.home.length > 0,
     table: true,
   };
   function tabsBar() {
-    return html`<nav class="tabs" id="tabs">${TABS.map(([k, label, i]) => html`<a href="#/match/${d.id}/${k}" class="${k === tab ? 'on' : ''} ${has[k] ? '' : 'na'}">${ic(i)}<span>${label}</span></a>`)}</nav>`;
+    return html`<nav class="tabs" id="tabs">${visibleTabs().map(([k, label, i]) => html`<a href="#/match/${d.id}/${k}" class="${k === tab ? 'on' : ''} ${has[k] ? '' : 'na'}">${ic(i)}<span>${label}</span></a>`)}</nav>`;
   }
 
   // ---------- panes ----------
@@ -211,8 +220,15 @@ export async function render(el, params, ctx) {
       default: iconHtml = html`<span class="ev-ic other">${ic('flag')}</span>`; title = EVENT_AR[e.label] || e.label;
     }
     const who = e.kind === 'sub' ? e.playerIn : e.player;
+    const extraDetail = e.detail && ((e.kind === 'goal' && !e.own && !e.penalty && e.detail !== 'هدف ميداني')
+      || ((e.kind === 'var' || e.kind === 'other') && e.detail !== title && e.detail !== e.label));
+    const subtitle = [
+      who ? title : '',
+      sub,
+      extraDetail ? (EVENT_AR[e.detail] || e.detail) : '',
+    ].filter(Boolean);
     const content = html`<div class="ev-card">${iconHtml}<div><b>${who ? playerLink(e.athleteId, who) : title}</b>
-      <small>${e.kind === 'sub' || e.player ? title : ''}${sub ? html` · ${sub}` : ''}${e.detail && e.kind === 'goal' && !e.own && !e.penalty && e.detail !== 'هدف ميداني' ? html` · ${e.detail}` : ''}</small></div></div>`;
+      ${subtitle.length ? html`<small>${subtitle.map((part, idx) => (idx ? html` · ${part}` : part))}</small>` : ''}</div></div>`;
     return html`<div class="tl-row ${e.kind === 'goal' ? 'is-goal' : ''}">
       <div class="tl-side home">${e.side === 'home' ? content : ''}</div>
       <div class="tl-min ltr">${e.minute}</div>
@@ -230,9 +246,9 @@ export async function render(el, params, ctx) {
   }
 
   function statsPane() {
-    if (!d.stats.length) return emptyState('chart', 'الإحصائيات غير متوفرة', d.status === 'scheduled' ? 'تظهر الإحصائيات بعد انطلاق المباراة.' : 'لم تتوفر إحصائيات هذه المباراة من المصدر.');
+    if (!d.stats.length && !d.shots?.length) return emptyState('chart', 'الإحصائيات غير متوفرة', d.status === 'scheduled' ? 'تظهر الإحصائيات بعد انطلاق المباراة.' : 'لم تتوفر إحصائيات هذه المباراة من المصدر.');
     const kit = kitColors(d.home, d.away);
-    const numv = (v) => parseFloat(String(v ?? '').replace(/[^\d.]/g, '')) || 0;
+    const numv = (v) => parseFloat(String(v ?? '').match(/\d+(?:\.\d+)?/)?.[0] || '0') || 0;
     const poss = d.stats.find((s) => s.id === 10);
     const cats = new Map();
     for (const s of d.stats) {
@@ -244,18 +260,22 @@ export async function render(el, params, ctx) {
     const row = (s) => {
       const h = numv(s.home); const a = numv(s.away);
       const tot = h + a || 1;
-      const hp = s.homePct != null && s.awayPct != null ? s.homePct : h / tot;
-      const ap = s.homePct != null && s.awayPct != null ? s.awayPct : a / tot;
+      const hasPct = s.homePct != null && s.awayPct != null;
+      const hp = hasPct ? s.homePct : h / tot;
+      const ap = hasPct ? s.awayPct : a / tot;
+      const hLead = hasPct ? hp > ap : h > a;
+      const aLead = hasPct ? ap > hp : a > h;
       return html`<div class="st-row">
-        <div class="st-vals"><b class="${h > a ? 'lead' : ''}">${s.home ?? '-'}</b><span>${s.name}</span><b class="${a > h ? 'lead' : ''}">${s.away ?? '-'}</b></div>
+        <div class="st-vals"><b class="${hLead ? 'lead' : ''}">${s.home ?? '-'}</b><span>${s.name}</span><b class="${aLead ? 'lead' : ''}">${s.away ?? '-'}</b></div>
         <div class="st-bars"><div class="bar home"><i style="width:${Math.round(hp * 100)}%"></i></div><div class="bar away"><i style="width:${Math.round(ap * 100)}%"></i></div></div>
       </div>`;
     };
-    return html`<div class="stats" style="--hc:${kit.home.bg};--ac:${kit.away.bg}">
-      <div class="st-teams">${img(d.home.logo)}<b>${d.home.name}</b><span></span><b>${d.away.name}</b>${img(d.away.logo)}</div>
-      ${poss ? html`<div class="poss"><div class="poss-label">الاستحواذ</div><div class="poss-bar"><span style="flex:${numv(poss.home)}" class="h">${poss.home}</span><span style="flex:${numv(poss.away)}" class="a">${poss.away}</span></div></div>` : ''}
-      ${[...cats.entries()].map(([c, list]) => html`<div class="st-cat"><h4>${c}</h4>${list.map(row)}</div>`)}
-    </div>`;
+    return html`${shotTrackerBlock(d)}
+      ${d.stats.length ? html`<div class="stats" style="--hc:${kit.home.bg};--ac:${kit.away.bg}">
+        <div class="st-teams">${img(d.home.logo)}<b>${d.home.name}</b><span></span><b>${d.away.name}</b>${img(d.away.logo)}</div>
+        ${poss ? html`<div class="poss"><div class="poss-label">الاستحواذ</div><div class="poss-bar"><span style="flex:${numv(poss.home) || 1}" class="h">${poss.home}</span><span style="flex:${numv(poss.away) || 1}" class="a">${poss.away}</span></div></div>` : ''}
+        ${[...cats.entries()].map(([c, list]) => html`<div class="st-cat"><h4>${c}</h4>${list.map(row)}</div>`)}
+      </div>` : ''}`;
   }
 
   function h2hPane() {
@@ -302,23 +322,29 @@ export async function render(el, params, ctx) {
 
   function drawBody() {
     const body = el.querySelector('#paneBody');
-    if (body) mount(body, (PANES[tab] || summaryPane)());
+    if (!body) return;
+    mount(body, (PANES[tab] || summaryPane)());
+    if (tab === 'stats') wireShotTracker(body, d);
   }
 
-  // The highlights sit above the tabs: seen whichever tab a finished game opens on, and a video keeps playing across tabs.
-  const playing = () => Boolean(el.querySelector('#hl iframe'));
+  // Keep playing videos or an open 2D live tracker alive across 15s background score refreshes.
+  const playing = () => Boolean(el.querySelector('#hl iframe, #trackerBox iframe'));
 
   function drawAll() {
-    mount(el, html`${hero()}${highlightsBlock(d)}${tabsBar()}<div id="paneBody" class="pane"></div>`);
+    mount(el, html`${hero()}${watchBlock(d, { hasYtKey })}${liveTrackerCard(d)}${highlightsBlock(d)}${tabsBar()}<div id="paneBody" class="pane"></div>`);
+    scrollActiveTab(el);
     el.querySelector('.hl-play')?.addEventListener('click', (e) => openPlayer(e.currentTarget));
+    wireWatchBlock(el, d);
+    wireLiveTracker(el);
     drawBody();
     ensureStandings();
     ensureNews();
     el.querySelectorAll('[data-fav]').forEach((b) => b.addEventListener('click', () => {
       const t = b.dataset.fav === 'home' ? d.home : d.away;
       const on = toggleFav(t);
-      toast(on ? `تمت إضافة ${t.name} للمفضلة، وستصلك تنبيهات مبارياته` : `تمت إزالة ${t.name} من المفضلة`);
+      toast(on ? (STANDALONE ? `تمت إضافة ${t.name} للمفضلة` : `تمت إضافة ${t.name} للمفضلة، وستصلك تنبيهات مبارياته`) : `تمت إزالة ${t.name} من المفضلة`);
       b.classList.toggle('on', on);
+      b.title = on ? 'إزالة من المفضلة' : 'إضافة للمفضلة';
     }));
     el.querySelector('#share')?.addEventListener('click', () => refresh(true));
   }
@@ -328,7 +354,7 @@ export async function render(el, params, ctx) {
       const before = `${d.status}|${d.homeScore}|${d.awayScore}|${d.events.length}`;
       await load(true);
       if (!ctx.alive()) return;
-      has.events = d.events.length > 0; has.lineups = Boolean(d.lineups); has.stats = d.stats.length > 0;
+      has.events = d.events.length > 0; has.lineups = Boolean(d.lineups); has.stats = d.stats.length > 0 || (d.shots?.length > 0); has.h2h = d.h2h.length > 0 || d.form.home.length > 0;
       // Data refreshes come often on match days; redrawing now would stop the video.
       if (!manual && playing()) return;
       const after = `${d.status}|${d.homeScore}|${d.awayScore}|${d.events.length}`;
@@ -354,8 +380,9 @@ export async function render(el, params, ctx) {
 
   return {
     update(p) {
-      tab = p.tab || defaultTab();
+      tab = pickTab(p.tab);
       el.querySelectorAll('#tabs a').forEach((a) => a.classList.toggle('on', a.getAttribute('href').endsWith(`/${tab}`)));
+      scrollActiveTab(el);
       drawBody();
       ensureStandings();
     },

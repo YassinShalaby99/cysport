@@ -37,8 +37,8 @@ function eventIcons(p) {
 
 function player(p, side, kit) {
   if (p.x == null || p.y == null) return '';
-  // y: 0 = own goal line, 100 = attacking line. Keep players inside their half.
-  const top = side === 'home' ? 93 - p.y * 0.355 : 7 + p.y * 0.355;
+  // y: 0 = own goal line, 100 = attacking line. Keep players inside their half with comfortable vertical breathing room.
+  const top = side === 'home' ? 93.5 - p.y * 0.37 : 6.5 + p.y * 0.37;
   const left = side === 'home' ? p.x : 100 - p.x;
   const l = Math.min(92, Math.max(8, left));
   const href = p.athleteId ? raw(` href="#/player/${Number(p.athleteId)}"`) : '';
@@ -74,12 +74,12 @@ export function squadLists(lineups, home, away) {
     return html`<div class="sq-col">
       <h4>${img(t.logo)}${t.name}</h4>
       ${lu.coach ? html`<div class="coach"><span class="muted">المدرب</span><b>${playerLink(lu.coachId, lu.coach)}</b></div>` : ''}
-      <h5>البدلاء</h5>
+      ${lu.bench.length ? html`<h5>البدلاء</h5>
       <ul class="plist">${lu.bench.map((p) => html`<li>
         ${p.photo ? playerLink(p.athleteId, img(p.photo, p.name, 'ph')) : ''}<span class="no">${p.number ?? ''}</span>
-        <span class="pn">${playerLink(p.athleteId, p.name)}${p.subIn ? html`<small class="in">↑ ${p.subIn.minute}' بدلاً من ${p.subIn.for}</small>` : html`<small>${p.position || ''}</small>`}</span>
+        <span class="pn">${playerLink(p.athleteId, p.name)}${p.subIn ? html`<small class="in">↑ ${p.subIn.minute}${p.subIn.added ? `+${p.subIn.added}` : ''}' بدلاً من ${p.subIn.for}</small>` : html`<small>${p.position || ''}</small>`}</span>
         ${p.rating ? html`<b class="rt ${ratingClass(p.rating)}">${p.rating.toFixed(1)}</b>` : ''}
-      </li>`)}</ul>
+      </li>`)}</ul>` : ''}
       ${lu.missing.length ? html`<h5>الغائبون</h5><ul class="plist miss">${lu.missing.map((p) => html`<li>
         ${p.photo ? playerLink(p.athleteId, img(p.photo, p.name, 'ph')) : ''}<span class="pn">${playerLink(p.athleteId, p.name)}<small>${p.reason}${p.expectedReturn ? ` · العودة: ${p.expectedReturn}` : ''}</small></span>
       </li>`)}</ul>` : ''}

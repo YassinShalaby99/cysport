@@ -9,6 +9,15 @@ const seasonMax = (games) => games.reduce((s, g) => Math.max(s, g.seasonNum ?? -
 
 const DAY = 86_400_000;
 const YOUTH = /تحت\s*\d+|\bU-?\d{2}\b/i;
+const LEAGUE_BY_ID = new Map(LEAGUES.map((l) => [l.id, l]));
+
+/** True when a competition accepts only senior teams and this game has a youth team. */
+export function isExcludedGame(g, league = LEAGUE_BY_ID.get(g?.competitionId ?? g?.leagueId)) {
+  if (!league?.seniorOnly) return false;
+  const h = g.homeCompetitor?.name || g.home?.name || '';
+  const a = g.awayCompetitor?.name || g.away?.name || '';
+  return YOUTH.test(h) || YOUTH.test(a);
+}
 
 /**
  * Pull the whole current season of one competition. Returns { season, matches }.
@@ -32,7 +41,7 @@ export async function syncLeague(leagueId, {
   const inScope = (g) => {
     if (g.competitionId !== leagueId) return false;
     if (win ? !(when(g) >= from && when(g) <= to) : g.seasonNum !== season) return false;
-    if (league?.seniorOnly && (YOUTH.test(g.homeCompetitor?.name || '') || YOUTH.test(g.awayCompetitor?.name || ''))) return false;
+    if (isExcludedGame(g, league)) return false;
     return true;
   };
   const seen = new Map();
@@ -89,6 +98,7 @@ export async function syncAll(store, { fetchJson, log = console.log } = {}) {
     try {
       const t0 = Date.now();
       const { season, matches } = await syncLeague(lg.id, { fetchJson });
+      store.pruneLeagueSeason(lg.id, season);
       store.upsert(matches);
       store.setMeta(lg.id, { season, count: matches.length, syncedAt: new Date().toISOString(), error: null });
       log(`[sync] ${lg.en.padEnd(18)} season ${season}: ${matches.length} matches (${Date.now() - t0} ms)`);
@@ -161,7 +171,13 @@ export function startLive(store, {
     state.running = true;
     try {
       const { data } = await fetchJson('/web/games/current/', { competitions: LEAGUE_IDS.join(',') }, { ttlMs: 5000 });
-      const games = (data?.games || []).filter((g) => LEAGUE_IDS.includes(g.competitionId)).map(normMatch);
+      const games = (data?.games || []).filter((g) => {
+        const lg = LEAGUE_BY_ID.get(g.competitionId);
+        if (!lg || isExcludedGame(g, lg)) return false;
+        const curSeason = store.meta[lg.id]?.season;
+        if (curSeason != null && g.seasonNum != null && g.seasonNum !== curSeason) return false;
+        return true;
+      }).map(normMatch);
       store.upsert(games);
       state.lastTick = new Date().toISOString();
       if (onTick) {

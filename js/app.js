@@ -10,7 +10,7 @@ const ctx = {
   leagues: [],
   groups: [],
   leagueById: new Map(),
-  league: (id) => ctx.leagueById.get(Number(id)) || { id, ar: '', en: '', logo: `/img/league/${id}` },
+  league: (id) => ctx.leagueById.get(Number(id)) || { id, ar: '', en: '', logo: STANDALONE ? '' : `/img/league/${id}` },
   alive: () => true,
   setTitle: (t) => { pageTitle = t || 'CySport'; drawTitle(); },
 };
@@ -19,6 +19,8 @@ const TITLES = { day: 'مباريات اليوم', live: 'مباشر الآن', 
 let pageTitle = TITLES.day;
 let liveN = 0;
 const drawTitle = () => { document.title = `${liveN ? `(${liveN}) ` : ''}${pageTitle} · CySport`; };
+
+const safeDecode = (s) => { try { return decodeURIComponent(s || ''); } catch { return s || ''; } };
 
 const ROUTES = [
   [/^#?\/?$/, 'day', () => ({})],
@@ -32,7 +34,7 @@ const ROUTES = [
   [/^#\/favorites$/, 'favorites', () => ({})],
   [/^#\/news$/, 'news', () => ({})],
   [/^#\/settings$/, 'settings', () => ({})],
-  [/^#\/search(?:\/(.*))?$/, 'search', (m) => ({ q: decodeURIComponent(m[1] || '') })],
+  [/^#\/search(?:\/(.*))?$/, 'search', (m) => ({ q: safeDecode(m[1]) })],
 ];
 
 let current = null;
@@ -135,7 +137,7 @@ async function renderRail() {
       ${list.length ? list.slice(0, 10).map((m) => html`<div class="mini"><a href="#/match/${m.id}">
         <span class="tm">${img(m.home.logo)}<span>${m.home.name}</span></span><span class="sc">${m.status === 'live' ? m.homeScore : ''}</span>
         <span class="tm">${img(m.away.logo)}<span>${m.away.name}</span></span><span class="sc">${m.status === 'live' ? m.awayScore : ''}</span>
-        <span class="mn ${m.status === 'live' ? '' : 'up'}">${m.status === 'live' ? html`<span class="dot"></span>${m.minute}` : html`${ic('clock')}${new Date(m.start).toLocaleString('ar-EG-u-nu-latn', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}`} · ${ctx.league(m.leagueId).ar}</span>
+        <span class="mn ${m.status === 'live' ? '' : 'up'}">${m.status === 'live' ? html`<span class="dot"></span>${m.minute || 'مباشر'}` : html`${ic('clock')}${new Date(m.start).toLocaleString('ar-EG-u-nu-latn', { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false })}`} · ${ctx.league(m.leagueId).ar}</span>
       </a></div>`) : html`<p class="side-foot">لا توجد مباريات.</p>`}
     </div>
     <div class="panel"><h3>اختصارات</h3><div class="nav-list">
@@ -195,6 +197,10 @@ async function loadLeagues(force = false) {
 
 // ---------- polling ----------
 let lastVersion = null;
+// The PC server sends a fingerprint of the page files: when it changes, CySport was updated and this page
+// reloads, but not while a highlights video plays or something is being typed. The phone apps send none.
+let pageBuild = null;
+const busy = () => Boolean(document.querySelector('#hl iframe, #trackerBox iframe')) || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
 async function poll() {
   if (document.hidden) return;
   try {
@@ -202,6 +208,10 @@ async function poll() {
     setStale(v.stale);
     setLive(v.live);
     setSync(v.sync);
+    if (v.build) {
+      pageBuild ??= v.build;
+      if (v.build !== pageBuild && !busy()) { location.reload(); return; }
+    }
     if (lastVersion !== null && v.version !== lastVersion) {
       current?.instance?.refresh?.();
       loadLeagues(true).catch(() => {});
@@ -231,6 +241,8 @@ document.getElementById('sidebar').addEventListener('toggle', (e) => {
 // Favourites are kept on the server (shared with the phone): refresh them on start and on return.
 const pullFavs = () => syncFavs().then((r) => { if (r.changed && current?.name !== 'settings') current?.instance?.refresh?.(); }).catch(() => {});
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { poll(); pullFavs(); } });
+window.addEventListener('offline', () => setStale(true));
+window.addEventListener('online', () => { poll(); pullFavs(); });
 
 loadLeagues().catch(() => setStale(true)).finally(() => { route(); renderRail(); pullFavs(); });
 setInterval(poll, 15_000);

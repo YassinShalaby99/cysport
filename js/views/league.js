@@ -1,6 +1,6 @@
 // League page: matches by round, knockout bracket, standings, scorers.
 import { get, fmtDay, dayKey } from '../api.js';
-import { html, ic, img, mount, matchRow, emptyState, errorState, skeleton, playerLink, newsBlock } from '../ui.js';
+import { html, ic, img, mount, matchRow, emptyState, errorState, skeleton, playerLink, newsBlock, scrollActiveTab } from '../ui.js';
 import { standingsTable } from '../tables.js';
 import { bracketView, scrollToCurrent } from '../bracket.js';
 
@@ -22,7 +22,7 @@ export async function render(el, params, ctx) {
   const bracketP = loadBracket();
   try {
     matchesData = await get(`/api/league/${id}/matches`, { maxAgeMs: 30_000 });
-  } catch (err) { mount(el, errorState(err)); return null; }
+  } catch (err) { if (ctx.alive()) mount(el, errorState(err)); return null; }
   if (tab === 'bracket') await bracketP;
   if (!ctx.alive()) return null;
   roundKey = matchesData.current;
@@ -133,13 +133,14 @@ export async function render(el, params, ctx) {
   const PANES = { matches: matchesPane, bracket: bracketPane, table: tablePane, scorers: scorersPane, news: newsPane };
 
   async function drawBody() {
+    const want = tab;
     const body = el.querySelector('#lbody');
-    if (tab === 'table') { if (!standings) mount(body, skeleton(1)); await ensureStandings(); }
-    if (tab === 'scorers') { if (!stats) mount(body, skeleton(1)); await ensureStats(); }
-    if (tab === 'news') { if (!news) mount(body, skeleton(1)); await ensureNews(); }
-    if (!ctx.alive()) return;
-    mount(body, (PANES[tab] || matchesPane)());
-    if (tab === 'bracket') scrollToCurrent(body);
+    if (want === 'table') { if (!standings) mount(body, skeleton(1)); await ensureStandings(); }
+    if (want === 'scorers') { if (!stats) mount(body, skeleton(1)); await ensureStats(); }
+    if (want === 'news') { if (!news) mount(body, skeleton(1)); await ensureNews(); }
+    if (!ctx.alive() || tab !== want) return;
+    mount(body, (PANES[want] || matchesPane)());
+    if (want === 'bracket') scrollToCurrent(body);
     wire();
   }
 
@@ -160,17 +161,20 @@ export async function render(el, params, ctx) {
   }
 
   mount(el, html`${heroHtml()}${tabsHtml()}<div id="lbody" class="pane"></div>`);
+  scrollActiveTab(el);
   await drawBody();
   bracketP.then(() => {
     if (!ctx.alive() || tabList().length === tabs.length) return;
     tabs = tabList();
     el.querySelector('#ltabs').outerHTML = String(tabsHtml());
+    scrollActiveTab(el);
   });
 
   return {
     update(p) {
       tab = pick(p.tab || 'matches');
       el.querySelectorAll('#ltabs a').forEach((a) => a.classList.toggle('on', a.getAttribute('href').endsWith(`/${tab}`)));
+      scrollActiveTab(el);
       drawBody();
     },
     async refresh() {
@@ -178,7 +182,10 @@ export async function render(el, params, ctx) {
         matchesData = await get(`/api/league/${id}/matches`, { force: true });
         if (tab === 'bracket') await loadBracket(true);
         standings = null; errs.table = false;
-        if (ctx.alive() && tab !== 'scorers' && tab !== 'news') drawBody();
+        if (!ctx.alive()) return;
+        const hero = el.querySelector('.lg-hero');
+        if (hero) hero.outerHTML = String(heroHtml());
+        if (tab !== 'scorers' && tab !== 'news') drawBody();
       } catch { /* keep current */ }
     },
   };

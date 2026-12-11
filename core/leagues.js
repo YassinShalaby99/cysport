@@ -83,3 +83,68 @@ export const IMG = {
 
 /** A logo or photo straight from 365Scores (the PC serves its own cached copy instead). */
 export const cdnImage = (kind, id, v = 1) => FEED.images + IMG[kind](id, v ?? 1);
+
+// Prominent clubs & national teams (exact 365Scores nameForURL slugs) used to spotlight headline matches.
+const GIANT_SLUGS = new Set([
+  'arsenal', 'liverpool', 'manchester-city', 'manchester-united', 'chelsea', 'tottenham',
+  'real-madrid', 'barcelona', 'atletico-madrid',
+  'bayern-munich', 'borussia-dortmund', 'bayer-leverkusen',
+  'inter-milan', 'ac-milan', 'juventus', 'napoli', 'as-roma',
+  'psg',
+  'al-ahly-sc', 'el-zamalek', 'pyramids',
+  'al-hilal-riyadh', 'al-nassr-fc-riyadh', 'ittihad-jeddah', 'al-ahli-jeddah',
+  'esperance-st', 'raja-casablanca', 'mamelodi-sundowns', 'wydad-casablanca',
+  'egypt', 'morocco', 'saudi-arabia', 'algeria', 'tunisia',
+  'argentina', 'brazil', 'france', 'spain', 'england', 'germany', 'italy', 'portugal', 'netherlands',
+]);
+const SUPER_CUPS = new Set([8268, 472, 5581, 5595, 6164, 10, 15, 32, 23]);
+const MAJOR_CONTINENTAL = new Set([572, 624, 623]);
+const TOP_LEAGUES = new Set([7, 11, 25, 17, 649, 552, 572, 573, 624, 623, 167, 6196, 7016]);
+const FINAL_STAGE = /النهائي|نهائي|Final/i;
+const KNOCKOUT_STAGE = /نصف النهائي|ربع النهائي|دور الـ\s*16|Semi|Quarter|Round of 16/i;
+
+/**
+ * Rates how prominent a match is so the Home and Live pages can spotlight headline clashes ("أهم المباريات").
+ * Returns { score, badge } when important (score >= 60), else null.
+ */
+export function matchImportance(m, favIds = null) {
+  if (!m) return null;
+  const fav = favIds ? (favIds.has(m.home?.id) || favIds.has(m.away?.id)) : false;
+  const hBig = GIANT_SLUGS.has(m.home?.slug || '');
+  const aBig = GIANT_SLUGS.has(m.away?.slug || '');
+  const stage = m.stage || m.roundLabel || '';
+  const isFinal = FINAL_STAGE.test(stage) && !/نصف|ربع|ثمن|Semi|Quarter/i.test(stage);
+  const isKnockout = KNOCKOUT_STAGE.test(stage);
+  const isSuper = SUPER_CUPS.has(m.leagueId);
+  const isMajorCont = MAJOR_CONTINENTAL.has(m.leagueId);
+  const isTopLg = TOP_LEAGUES.has(m.leagueId);
+
+  let score = 0;
+  let badge = null;
+
+  if (isFinal) { score += 95; badge = 'نهائي'; }
+  else if (isSuper) { score += 85; badge = 'سوبر'; }
+  else if (isKnockout && isTopLg) { score += 70; badge = stage.slice(0, 18); }
+
+  if (hBig && aBig) {
+    score += 85;
+    badge ||= 'قمة';
+  } else if (hBig || aBig) {
+    score += isMajorCont ? 68 : isTopLg ? 60 : 40;
+    badge ||= isMajorCont ? (m.leagueId === 572 ? 'أبطال أوروبا' : m.leagueId === 624 ? 'أبطال أفريقيا' : 'أبطال آسيا') : 'مباراة مهمة';
+  } else if (isMajorCont && !/تصفيات/i.test(stage)) {
+    score += 62;
+    badge ||= m.leagueId === 572 ? 'أبطال أوروبا' : m.leagueId === 624 ? 'أبطال أفريقيا' : 'أبطال آسيا';
+  }
+
+  if (m.winDescription && /ديربي|كلاسيكو|Derby|Clasico/i.test(m.winDescription)) {
+    score += 35;
+    badge = 'ديربي';
+  }
+  if (fav) {
+    score += 100;
+    badge = badge || 'مفضلة';
+  }
+
+  return score >= 60 ? { score, badge: badge || 'مباراة مهمة' } : null;
+}

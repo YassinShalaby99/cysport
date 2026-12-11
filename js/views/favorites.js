@@ -2,6 +2,7 @@
 import { get } from '../api.js';
 import { html, ic, img, mount, matchRow, emptyState, skeleton, toast } from '../ui.js';
 import { favList, toggleFav } from '../prefs.js';
+import { STANDALONE } from '../runtime.js';
 
 export async function render(el, _params, ctx) {
   async function draw(force = false) {
@@ -16,11 +17,11 @@ export async function render(el, _params, ctx) {
     const data = await Promise.all(favs.map((t) => get(`/api/team/${t.id}`, { force, maxAgeMs: 30_000 }).catch(() => null)));
     if (!ctx.alive()) return;
     const opts = (m) => ({ showDate: true, showLeague: true, league: ctx.league(m.leagueId) });
-    mount(el, html`<div class="page-head"><h1>${ic('star')}المفضلة</h1><span class="sub">${favs.length} فريق · <a href="#/settings">${ic('bell')}التنبيهات</a></span></div>
+    mount(el, html`<div class="page-head"><h1>${ic('star')}المفضلة</h1><span class="sub">${favs.length} فريق${STANDALONE ? '' : html` · <a href="#/settings">${ic('bell')}التنبيهات</a>`}</span></div>
       ${favs.map((f, i) => {
         const d = data[i];
         const team = d?.team || f;
-        const next = d?.matches.find((m) => m.status === 'live') || d?.matches.find((m) => m.status === 'scheduled');
+        const next = d?.matches.find((m) => m.status === 'live' || m.status === 'suspended') || d?.matches.find((m) => m.status === 'scheduled');
         const last = d ? [...d.matches].reverse().find((m) => m.status === 'finished') : null;
         return html`<section class="group fav-team">
           <div class="group-head">${img(team.logo, team.name)}<div class="t">${team.name}<small>${d ? d.leagues.map((l) => l.ar).join(' · ') : ''}</small></div>
@@ -33,6 +34,7 @@ export async function render(el, _params, ctx) {
     el.querySelectorAll('[data-unfav]').forEach((a) => a.addEventListener('click', (e) => {
       e.preventDefault();
       const f = favs.find((x) => String(x.id) === a.dataset.unfav);
+      if (!f) return;
       toggleFav(f);
       toast(`تمت إزالة ${f.name}`);
       draw();

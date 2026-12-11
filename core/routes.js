@@ -1,11 +1,11 @@
 // JSON routes, answered without HTTP: the PC server sends the results over the network and the
 // phone app calls them inside the page. No Node imports.
-import { LEAGUES, GROUPS } from './leagues.js';
+import { LEAGUES, GROUPS, matchImportance } from './leagues.js';
 import {
   normDetail, normStandings, normCompStats, normSquad, normMatch, leagueLogo, teamLogo, normPlayer, normPlayerGame, normPlayerSearch,
   normBracket, normNews,
 } from './normalize.js';
-import { fetchGameRaw, enrichWindow } from './sync.js';
+import { fetchGameRaw, enrichWindow, isExcludedGame } from './sync.js';
 
 const TASHKEEL = /[ً-ْٰـ]/g;
 
@@ -32,6 +32,7 @@ const DAY = 24 * 3600_000;
  */
 export function createRoutes({
   store, fetchJson, health, live = null, now = () => Date.now(), newsWaitMs = 6000, prefs = null, prefsExtra = async () => ({}),
+  build = null, findVideo = null, findLive = null,
 }) {
   const leagueById = new Map(LEAGUES.map((l) => [l.id, l]));
   const leagueInfo = (id) => {
@@ -55,6 +56,13 @@ export function createRoutes({
   const isSuperseded = (m, list) => m.status === 'postponed'
     && list.some((o) => o.id !== m.id && o.status !== 'postponed' && o.home?.id === m.home?.id && o.away?.id === m.away?.id);
 
+  const currentLeagueGames = (id) => {
+    const all = store.byLeague(id);
+    const cur = store.meta[id]?.season;
+    const inSeason = cur != null ? all.filter((m) => m.season == null || m.season === cur) : all;
+    return inSeason.filter((m) => !isSuperseded(m, inSeason));
+  };
+
   function teamForm(teamId, beforeIso) {
     return store.byTeam(teamId)
       .filter((m) => m.status === 'finished' && m.homeScore !== null && (!beforeIso || m.start < beforeIso))
@@ -69,27 +77,43 @@ export function createRoutes({
       });
   }
 
+  const favIdSet = () => new Set((prefs ? prefs.favTeams() : []).map((t) => t.id));
+  const tagImportance = (list) => {
+    const favs = favIdSet();
+    return list.map((m) => ({ ...m, importance: matchImportance(m, favs) }));
+  };
+
   // ---------- handlers ----------
   async function matches(_p, url) {
     const from = url.searchParams.get('from');
     const to = url.searchParams.get('to');
     if (!from || !to || Number.isNaN(Date.parse(from)) || Number.isNaN(Date.parse(to))) return fail(400, 'from and to are required ISO times');
     const leagues = url.searchParams.get('leagues')?.split(',').map(Number).filter(Boolean) || null;
-    const near = Math.abs(Date.parse(from) - Date.now()) < 10 * DAY;
+    const near = Math.abs(Date.parse(from) - now()) < 10 * DAY;
     if (near) {
       // Fill in TV channels / stadium for this window, but never make the user wait long.
       await Promise.race([enrichWindow(store, from, to, { fetchJson }).catch(() => {}), new Promise((r) => setTimeout(r, 2500))]);
     }
-    const list = store.between(from, to, leagues);
+    const list = tagImportance(store.between(from, to, leagues));
     return ok({ groups: group(list), count: list.length, live: list.filter((m) => m.status === 'live').length });
   }
 
   async function liveNow() {
-    const list = store.live();
+    const favs = favIdSet();
+    const list = tagImportance(store.live());
     const t = new Date(now()).toISOString();
-    const next = store.all().filter((m) => m.status === 'scheduled' && m.start > t)
-      .sort((a, b) => (a.start < b.start ? -1 : 1)).slice(0, 8);
-    return ok({ groups: group(list), count: list.length, next }, !health().ok);
+    const horizon = new Date(now() + 14 * DAY).toISOString();
+    const upcoming = store.all().filter((m) => m.status === 'scheduled' && m.start > t)
+      .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    const next = upcoming.slice(0, 8).map((m) => ({ ...m, importance: matchImportance(m, favs) }));
+    const importantNext = upcoming
+      .filter((m) => m.start <= horizon)
+      .map((m) => ({ ...m, importance: matchImportance(m, favs) }))
+      .filter((m) => m.importance)
+      .sort((a, b) => b.importance.score - a.importance.score || (a.start < b.start ? -1 : 1))
+      .slice(0, 8)
+      .sort((a, b) => (a.start < b.start ? -1 : a.start > b.start ? 1 : 0));
+    return ok({ groups: group(list), count: list.length, next, importantNext }, !health().ok);
   }
 
   /** Games per local day (offset = the browser's getTimezoneOffset() in minutes). */
@@ -111,13 +135,16 @@ export function createRoutes({
 
   async function leagues() {
     const liveIds = store.live().map((m) => m.leagueId);
-    return ok(LEAGUES.map((l) => ({
-      ...leagueInfo(l.id),
-      season: store.meta[l.id]?.season ?? null,
-      count: store.meta[l.id]?.count ?? store.byLeague(l.id).length,
-      syncedAt: store.meta[l.id]?.syncedAt ?? null,
-      live: liveIds.filter((x) => x === l.id).length,
-    })));
+    return ok(LEAGUES.map((l) => {
+      const games = currentLeagueGames(l.id);
+      return {
+        ...leagueInfo(l.id),
+        season: store.meta[l.id]?.season ?? null,
+        count: games.length || (store.meta[l.id]?.count ?? 0),
+        syncedAt: store.meta[l.id]?.syncedAt ?? null,
+        live: liveIds.filter((x) => x === l.id).length,
+      };
+    }));
   }
 
   async function groups() {
@@ -141,7 +168,13 @@ export function createRoutes({
       }, true);
     }
     const base = normMatch(raw);
-    if (leagueById.has(base.leagueId)) store.upsert([{ ...base, detailAt: new Date().toISOString() }]);
+    const lg = leagueById.get(base.leagueId);
+    const curSeason = store.meta[base.leagueId]?.season;
+    const sameSeason = curSeason == null || base.season == null || base.season === curSeason;
+    // Never pollute the current-season store with a past-season match (e.g. opened from H2H) or an excluded youth game.
+    if (known || (lg && sameSeason && !isExcludedGame(base, lg))) {
+      store.upsert([{ ...base, detailAt: new Date(now()).toISOString() }]);
+    }
     const statTtl = base.status === 'live' ? 10_000 : base.status === 'finished' ? DAY : 10 * 60_000;
     const [st, h2h] = await Promise.allSettled([
       base.status === 'live' || base.status === 'finished' ? fetchJson('/web/game/stats/', { games: id }, { ttlMs: statTtl }) : Promise.resolve(null),
@@ -150,7 +183,28 @@ export function createRoutes({
     const d = normDetail(raw, st.value?.data || null, h2h.value?.data || null);
     d.league = leagueInfo(d.leagueId);
     d.form = { home: teamForm(d.home.id, d.start), away: teamForm(d.away.id, d.start) };
+    // YouTube highlights fallback for a finished game the feed has no video for (when the user added their key).
+    if (findVideo && !d.video && d.status === 'finished') {
+      let timer;
+      const late = new Promise((r) => { timer = setTimeout(() => r(null), 4000); });
+      d.video = await Promise.race([findVideo(d), late]).catch(() => null);
+      clearTimeout(timer);
+    }
     return ok(d, stale);
+  }
+
+  /** On-demand official YouTube Live stream check for a currently live match (uses the user's YouTube key). */
+  async function matchLiveVideo(p) {
+    const id = Number(p.id);
+    const known = store.get(id);
+    if (!known) return fail(404, 'match not found');
+    if (known.status !== 'live') return ok({ video: null, reason: 'not-live' });
+    if (!findLive) return ok({ video: null, reason: 'no-key' });
+    let timer;
+    const late = new Promise((r) => { timer = setTimeout(() => r(null), 6000); });
+    const video = await Promise.race([findLive(known), late]).catch(() => null);
+    clearTimeout(timer);
+    return ok({ video: video || null });
   }
 
   async function standings(p) {
@@ -179,15 +233,30 @@ export function createRoutes({
 
   async function leagueMatches(p) {
     const id = Number(p.id);
-    const all = store.byLeague(id);
-    const list = all.filter((m) => !isSuperseded(m, all));
+    const list = currentLeagueGames(id);
     const rounds = new Map();
     for (const m of list) {
-      const key = `${m.stageNum ?? 0}-${m.round ?? 0}-${m.stage || ''}`;
-      if (!rounds.has(key)) rounds.set(key, { key, label: m.roundLabel || m.stage || 'مباريات', matches: [] });
-      rounds.get(key).matches.push(m);
+      const hasNum = m.round != null && m.round > 0;
+      const key = hasNum ? `${m.stageNum ?? 0}-${m.round}` : `${m.stageNum ?? 0}-0-${m.stage || ''}`;
+      if (!rounds.has(key)) rounds.set(key, { key, stageNum: m.stageNum ?? 0, round: hasNum ? m.round : null, stages: new Set(), matches: [] });
+      const r = rounds.get(key);
+      if (m.stage) r.stages.add(m.stage);
+      r.matches.push(m);
     }
-    const sorted = [...rounds.values()].sort((a, b) => (a.matches[0].start < b.matches[0].start ? -1 : 1));
+    const sorted = [...rounds.values()]
+      .map(({ key, stageNum, round, stages, matches: ms }) => {
+        const singleStage = stages.size === 1 ? [...stages][0] : null;
+        const label = round != null
+          ? (singleStage ? `${singleStage} · الجولة ${round}` : `الجولة ${round}`)
+          : (singleStage || ms[0]?.roundLabel || 'مباريات');
+        return { key, stageNum, round, label, matches: ms };
+      })
+      .sort((a, b) => {
+        if (a.stageNum !== b.stageNum) return a.stageNum - b.stageNum;
+        if (a.round != null && b.round != null && a.round !== b.round) return a.round - b.round;
+        return a.matches[0].start < b.matches[0].start ? -1 : a.matches[0].start > b.matches[0].start ? 1 : 0;
+      })
+      .map(({ key, label, matches: ms }) => ({ key, label, matches: ms }));
     const current = sorted.find((r) => r.matches.some((m) => m.status !== 'finished' && m.status !== 'postponed' && m.status !== 'cancelled'))
       || sorted[sorted.length - 1];
     return ok({ league: leagueInfo(id), rounds: sorted, current: current?.key ?? null, season: store.meta[id]?.season ?? null });
@@ -213,6 +282,7 @@ export function createRoutes({
       stale = r.stale;
       if (!list.length && !r.data?.competitors?.length) return fail(404, 'team not found');
       const info = list.length ? null : r.data.competitors.find((c) => c.id === id);
+      if (!list.length && !info) return fail(404, 'team not found');
       const t = list.length ? (list[list.length - 1].home.id === id ? list[list.length - 1].home : list[list.length - 1].away) : normMatch({ homeCompetitor: info, awayCompetitor: {}, startTime: 0 }).home;
       return ok({ team: t, leagues: [...new Set(list.map((m) => m.leagueId))].map(leagueInfo), matches: list, squad, form: teamForm(id) }, stale);
     } catch {
@@ -225,12 +295,21 @@ export function createRoutes({
   async function search(_p, url) {
     const q = normAr(url.searchParams.get('q'));
     if (!q) return ok({ teams: [], leagues: [] });
+    const slugQ = q.replace(/\s+/g, '-');
+    const rank = (t) => {
+      const i = normAr(t.name).indexOf(q);
+      if (i >= 0) return i;
+      const j = normAr(t.short).indexOf(q);
+      if (j >= 0) return 100 + j;
+      const k = (t.slug || '').indexOf(slugQ);
+      return k >= 0 ? 200 + k : 999;
+    };
     const teams = store.teams()
-      .filter((t) => normAr(t.name).includes(q) || normAr(t.short).includes(q) || (t.slug || '').includes(q.replace(/\s+/g, '-')))
-      .sort((a, b) => normAr(a.name).indexOf(q) - normAr(b.name).indexOf(q) || a.name.length - b.name.length)
+      .filter((t) => normAr(t.name).includes(q) || normAr(t.short).includes(q) || (t.slug || '').includes(slugQ))
+      .sort((a, b) => rank(a) - rank(b) || a.name.length - b.name.length)
       .slice(0, 40)
       .map((t) => ({ ...t, leagues: t.leagues.map(leagueInfo) }));
-    const leaguesHit = LEAGUES.filter((l) => normAr(l.ar).includes(q) || l.en.toLowerCase().includes(q) || normAr(l.country).includes(q)).map((l) => leagueInfo(l.id));
+    const leaguesHit = LEAGUES.filter((l) => normAr(l.ar).includes(q) || normAr(l.en).includes(q) || normAr(l.country).includes(q) || (l.code && l.code.toLowerCase() === q)).map((l) => leagueInfo(l.id));
     return ok({ teams, leagues: leaguesHit });
   }
 
@@ -252,7 +331,7 @@ export function createRoutes({
       stale = stale || r.stale;
     } catch { /* the profile carries the last five */ }
     if (!entries?.length) entries = full.data.athletes[0].lastMatches?.games || [];
-    const games = entries.filter((e) => e?.game).map(normPlayerGame).sort((a, b) => (a.start < b.start ? 1 : -1));
+    const games = entries.filter((e) => e?.game).map(normPlayerGame).sort((a, b) => (a.start < b.start ? 1 : a.start > b.start ? -1 : 0));
     // The club's or national team's next game, from the season store.
     const since = new Date(now() - 3 * 3600_000).toISOString();
     const next = [info.club?.id, info.national?.id].filter(Boolean)
@@ -361,7 +440,8 @@ export function createRoutes({
   }
 
   async function version() {
-    return { status: 200, body: { ok: true, version: store.version, live: store.live().length, stale: !health().ok } };
+    // build: the PC server's page-files fingerprint (see build-id.js); the phone apps have none.
+    return { status: 200, body: { ok: true, version: store.version, live: store.live().length, stale: !health().ok, build: build?.() ?? undefined } };
   }
 
   const routes = [
@@ -372,6 +452,7 @@ export function createRoutes({
     [/^\/api\/live$/, liveNow],
     [/^\/api\/calendar$/, calendar],
     [/^\/api\/match\/(?<id>\d+)$/, match],
+    [/^\/api\/match\/(?<id>\d+)\/live-video$/, matchLiveVideo],
     [/^\/api\/league\/(?<id>\d+)\/standings$/, standings],
     [/^\/api\/league\/(?<id>\d+)\/matches$/, leagueMatches],
     [/^\/api\/league\/(?<id>\d+)\/stats$/, leagueStats],

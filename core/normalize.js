@@ -73,6 +73,8 @@ export function normMatch(g) {
   const agg = aggH !== null && aggA !== null && (aggH !== hs || aggA !== as) && aggH + aggA > 0
     ? { home: aggH, away: aggA } : null;
   const stage = stageLabel(g);
+  const parsedStart = Date.parse(g.startTime);
+  const start = Number.isFinite(parsedStart) ? new Date(parsedStart).toISOString() : new Date(0).toISOString();
   return {
     id: g.id,
     leagueId: g.competitionId,
@@ -81,7 +83,7 @@ export function normMatch(g) {
     round: num(g.roundNum),
     stage,
     roundLabel: stage || (num(g.roundNum) ? `الجولة ${g.roundNum}` : null),
-    start: new Date(g.startTime).toISOString(),
+    start,
     status,
     statusText: g.statusText || '',
     minute: status === 'live' ? (g.gameTimeDisplay || g.shortStatusText || g.statusText || '') : null,
@@ -135,7 +137,7 @@ function lineupOf(c, members, events) {
       athleteId: mi.athleteId ?? null,
       name: mi.name || '',
       short: mi.shortName || mi.name || '',
-      number: mi.jerseyNumber ?? null,
+      number: num(mi.jerseyNumber),
       photo: mi.athleteId ? playerPhoto(mi.athleteId, mi.imageVersion) : null,
       position: m.formation?.name || m.position?.name || null,
       rating: typeof m.ranking === 'number' && m.ranking > 0 ? m.ranking : null,
@@ -143,7 +145,11 @@ function lineupOf(c, members, events) {
       y: yf && typeof yf.fieldLine === 'number' ? yf.fieldLine : null,
       events: perPlayer.get(m.id) || [],
       subOut: subOut.get(m.id) || null,
-      subIn: m.substitution ? { minute: m.substitution.time, for: info(m.substitution.playerId).name || '' } : null,
+      subIn: m.substitution ? {
+        minute: m.substitution.time,
+        added: m.substitution.addedTime > 0 ? m.substitution.addedTime : null,
+        for: info(m.substitution.playerId).name || '',
+      } : null,
     };
   };
   const by = (s) => lu.members.filter((m) => m.status === s);
@@ -198,6 +204,56 @@ function youtubeVideo(v) {
   if (!v || !/^[A-Za-z0-9_-]{11}$/.test(v.id || '')) return null;
   if (!/^https:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(v.url || '')) return null;
   return { id: v.id };
+}
+
+/** Allowed 365Scores live-tracker widget URLs (SportRadar LMT / Momentum). */
+const widgetUrl = (u) => {
+  try {
+    const p = new URL(u);
+    return p.protocol === 'https:' && /^(lmtsrcf|momentumsrcf)\.365scores\.com$/.test(p.hostname) ? p.toString() : null;
+  } catch { return null; }
+};
+
+const parseShotMin = (s) => {
+  const m = /(\d+)(?:\+(\d+))?/.exec(String(s || ''));
+  if (!m) return 0;
+  return Number(m[1]) + (m[2] ? Number(m[2]) / 100 : 0);
+};
+
+function normShots(chartEvents, nameOf, athleteOf) {
+  const list = chartEvents?.events;
+  if (!Array.isArray(list) || !list.length) return [];
+  return list
+    .filter((e) => typeof e?.line === 'number' && typeof e?.side === 'number')
+    .map((e) => ({
+      minute: e.time || '',
+      time: parseShotMin(e.time),
+      side: e.competitorNum === 1 ? 'home' : 'away',
+      x: e.line,
+      y: e.side,
+      xg: Number.parseFloat(e.xg) || 0,
+      xgot: Number.parseFloat(e.xgot) || 0,
+      outcome: typeof e.outcome?.id === 'number' ? e.outcome.id : null,
+      outcomeName: e.outcome?.name || '',
+      bodyPart: e.bodyPart || null,
+      goalDescription: e.goalDescription || null,
+      player: nameOf(e.playerId) || '',
+      athleteId: athleteOf(e.playerId),
+    }))
+    .sort((a, b) => a.time - b.time);
+}
+
+function normTracker(widgets) {
+  if (!Array.isArray(widgets) || !widgets.length) return null;
+  let lmt = null;
+  let momentum = null;
+  for (const w of widgets) {
+    const url = widgetUrl(w?.widgetUrl);
+    if (!url) continue;
+    if (w.widgetType === 'LMT' && !lmt) lmt = url;
+    else if (w.widgetType === 'Momentum' && !momentum) momentum = url;
+  }
+  return lmt || momentum ? { lmt, momentum } : null;
 }
 
 export function normDetail(g, statsJson = null, h2hJson = null) {
@@ -267,6 +323,8 @@ export function normDetail(g, statsJson = null, h2hJson = null) {
     ht,
     winDescription: g.winDescription || null,
     video: youtubeVideo(g.video),
+    shots: normShots(g.chartEvents, name, athlete),
+    tracker: normTracker(g.widgets),
     playTime: g.actualPlayTime?.title || null,
   };
 }
@@ -368,8 +426,8 @@ export function normSquad(json) {
         id: a.id,
         name: a.name,
         short: a.shortName || a.name,
-        number: a.jerseyNum ?? null,
-        age: a.age ?? null,
+        number: num(a.jerseyNum),
+        age: num(a.age),
         role: a.formationPosition?.name || null,
         photo: playerPhoto(a.id, a.imageVersion),
       })),
@@ -404,6 +462,9 @@ export function normBracket(json, logoOf = () => null) {
   const tie = (g) => {
     const [p1, p2] = g.participants;
     const score = Array.isArray(g.score) && g.score.length === 2 && g.score.every((x) => num(x) !== null) ? g.score : null;
+    const rawPens = Array.isArray(g.penaltiesScore) ? g.penaltiesScore
+      : Array.isArray(g.games?.[0]?.penaltyScore) ? g.games[0].penaltyScore : null;
+    const pens = Array.isArray(rawPens) && rawPens.length === 2 && rawPens.every((x) => num(x) !== null) ? rawPens : null;
     let winner = null;
     if (p1.isQualified) winner = 'home';
     else if (p2.isQualified) winner = 'away';
@@ -415,6 +476,7 @@ export function normBracket(json, logoOf = () => null) {
       home: side(p1),
       away: side(p2),
       score,
+      pens,
       winner,
       start: starts.length ? new Date(Math.min(...starts)).toISOString() : null,
       games: (g.games || []).filter((x) => x.game?.id).map((x) => normMatch(x.game)),

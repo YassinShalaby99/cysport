@@ -5,11 +5,13 @@ import { getPrefs, setLeagueFilter, isFav, favList } from '../prefs.js';
 
 export async function render(el, params, ctx) {
   const today = dayKey();
-  const key = params.date || today;
+  const validDate = (k) => Boolean(k && /^\d{4}-\d{2}-\d{2}$/.test(k) && dayKey(parseDay(k)) === k);
+  const key = validDate(params.date) ? params.date : today;
   const { from, to } = dayRange(key);
   let data = null;
   let calendar = {};
   let liveOnly = false;
+  let importantOnly = false;
   let filter = new Set((getPrefs().leagueFilter || []).map(Number));
 
   mount(el, html`<div id="dateBar"></div><div id="dayBody">${skeleton(3)}</div>`);
@@ -20,7 +22,7 @@ export async function render(el, params, ctx) {
   const winTo = addDays(key, 8);
   function renderDates() {
     const days = [];
-    for (let k = winFrom; k <= winTo; k = addDays(k, 1)) days.push(k);
+    for (let i = -4; i <= 8; i++) days.push(addDays(key, i));
     mount($('#dateBar'), html`<div class="datebar">
       <div class="days" id="days">
         ${days.map((k) => {
@@ -73,11 +75,20 @@ export async function render(el, params, ctx) {
     const all = groups.flatMap((g) => g.matches);
     const counts = Object.fromEntries(groups.map((g) => [g.league.id, g.matches.length]));
     const liveN = all.filter((m) => m.status === 'live').length;
+    if (!liveN && liveOnly) liveOnly = false;
+    const impAll = all.filter((m) => m.importance);
+    if (!impAll.length && importantOnly) importantOnly = false;
     const doneN = all.filter((m) => m.status === 'finished').length;
     const upN = all.filter((m) => m.status === 'scheduled').length;
-    const keep = (m) => (!filter.size || filter.has(m.leagueId)) && (!liveOnly || m.status === 'live');
+    const keep = (m) => (!filter.size || filter.has(m.leagueId)) && (!liveOnly || m.status === 'live') && (!importantOnly || Boolean(m.importance));
     const shown = groups.map((g) => ({ ...g, matches: g.matches.filter(keep) })).filter((g) => g.matches.length);
     const favMatches = all.filter((m) => keep(m) && (isFav(m.home.id) || isFav(m.away.id)));
+    const favIds = new Set(favMatches.map((m) => m.id));
+    // Spotlight the top important clashes of the day when browsing all matches on a busy day.
+    const spotlight = !filter.size && !importantOnly && !liveOnly && all.length >= 6
+      ? [...impAll].filter((m) => !favIds.has(m.id)).sort((a, b) => b.importance.score - a.importance.score).slice(0, 5)
+      : [];
+    const chipLeagues = ctx.leagues.filter((l) => counts[l.id] || filter.has(l.id));
     const d = parseDay(key);
 
     const body = html`
@@ -89,8 +100,9 @@ export async function render(el, params, ctx) {
       </div>
       ${all.length ? html`<div class="toolbar">
         <div class="chips" id="chips">
-          <button class="chip ${filter.size ? '' : 'on'}" data-lg="all">الكل <span class="n">${all.length}</span></button>
-          ${ctx.leagues.filter((l) => counts[l.id]).map((l) => html`<button class="chip ${filter.has(l.id) ? 'on' : ''}" data-lg="${l.id}">${img(l.logo)}${l.ar}<span class="n">${counts[l.id]}</span></button>`)}
+          <button class="chip ${filter.size || importantOnly ? '' : 'on'}" data-lg="all">الكل <span class="n">${all.length}</span></button>
+          ${impAll.length ? html`<button class="chip imp-chip ${importantOnly ? 'on' : ''}" id="impOnly">${ic('bolt')}أهم المباريات<span class="n">${impAll.length}</span></button>` : ''}
+          ${chipLeagues.map((l) => html`<button class="chip ${filter.has(l.id) ? 'on' : ''}" data-lg="${l.id}">${img(l.logo)}${l.ar}<span class="n">${counts[l.id] || 0}</span></button>`)}
         </div>
         ${liveN ? html`<button class="toggle ${liveOnly ? 'on' : ''}" id="liveOnly"><span class="dot"></span>مباشر فقط</button>` : ''}
       </div>` : ''}
@@ -98,13 +110,18 @@ export async function render(el, params, ctx) {
         <div class="group-head">${ic('star')}<div class="t">فرقي المفضلة<small>مباريات الفرق التي تتابعها</small></div></div>
         ${favMatches.map((m) => matchRow(m, { showLeague: true, league: ctx.league(m.leagueId) }))}
       </section>` : ''}
-      ${shown.map((g) => leagueGroup({ ...ctx.league(g.league.id), ...g.league, accent: ctx.league(g.league.id).accent }, g.matches))}
+      ${spotlight.length ? html`<section class="group spotlight" style="--lg:var(--accent)">
+        <div class="group-head">${ic('bolt')}<div class="t">أهم مباريات ${key === today ? 'اليوم' : relDay(key)}<small>أبرز المواجهات والقمم</small></div></div>
+        ${spotlight.map((m) => matchRow(m, { showLeague: true, showBadge: true, league: ctx.league(m.leagueId) }))}
+      </section>` : ''}
+      ${shown.map((g) => leagueGroup({ ...ctx.league(g.league.id), ...g.league, accent: ctx.league(g.league.id).accent }, g.matches, { showBadge: importantOnly }))}
       ${!all.length ? emptyState('calendar', 'لا توجد مباريات في هذا اليوم', 'لا تلعب أي من البطولات التي يتابعها CySport في هذا التاريخ.',
         html`<div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap">
           ${nearestDayWithGames(-1) ? html`<a class="btn" href="#/day/${nearestDayWithGames(-1)}">${ic('chevR')}السابق: ${relDay(nearestDayWithGames(-1))}</a>` : ''}
           ${nearestDayWithGames(1) ? html`<a class="btn primary" href="#/day/${nearestDayWithGames(1)}">التالي: ${relDay(nearestDayWithGames(1))}${ic('chevL')}</a>` : html`<a class="btn" href="#/day/${addDays(key, 1)}">اليوم التالي${ic('chevL')}</a>`}
         </div>`) : ''}
-      ${all.length && !shown.length ? emptyState('list', 'لا توجد مباريات بهذا الفلتر', 'غيّر البطولة المختارة أو ألغِ "مباشر فقط".') : ''}`;
+      ${all.length && !shown.length ? emptyState('list', 'لا توجد مباريات بهذا الفلتر', 'غيّر البطولة المختارة أو ألغِ الفلتر لعرض كل مباريات هذا اليوم.',
+        html`<button class="btn primary" id="clearFilter">عرض كل المباريات (${all.length})</button>`) : ''}`;
     mount($('#dayBody'), body);
 
     if (flashChanges) {
@@ -115,9 +132,10 @@ export async function render(el, params, ctx) {
     }
 
     $('#chips')?.addEventListener('click', (e) => {
+      if (e.target.closest('#impOnly')) { importantOnly = !importantOnly; renderList(); return; }
       const b = e.target.closest('[data-lg]');
       if (!b) return;
-      if (b.dataset.lg === 'all') filter.clear();
+      if (b.dataset.lg === 'all') { filter.clear(); importantOnly = false; }
       else {
         const id = Number(b.dataset.lg);
         if (filter.has(id)) filter.delete(id); else filter.add(id);
@@ -126,6 +144,7 @@ export async function render(el, params, ctx) {
       renderList();
     });
     $('#liveOnly')?.addEventListener('click', () => { liveOnly = !liveOnly; renderList(); });
+    $('#clearFilter')?.addEventListener('click', () => { filter.clear(); liveOnly = false; importantOnly = false; setLeagueFilter([]); renderList(); });
   }
 
   async function load(force = false) {

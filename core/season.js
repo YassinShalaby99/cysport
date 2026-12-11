@@ -34,7 +34,9 @@ export class Season {
           if (empty && old[k] != null && !(Array.isArray(old[k]) && old[k].length === 0)) next[k] = old[k];
         }
         if (old.status === next.status && old.homeScore === next.homeScore && old.awayScore === next.awayScore
-          && old.minute === next.minute && old.start === next.start && old.channels?.length === next.channels?.length) {
+          && old.minute === next.minute && old.start === next.start && old.statusText === next.statusText
+          && old.venue === next.venue && old.channels?.length === next.channels?.length
+          && old.pens?.home === next.pens?.home && old.pens?.away === next.pens?.away) {
           this.matches.set(m.id, next);
           continue;
         }
@@ -84,6 +86,24 @@ export class Season {
 
   setMeta(leagueId, info) {
     this.meta[leagueId] = { ...(this.meta[leagueId] || {}), ...info };
+  }
+
+  /** Drops stale matches of an older/other season for one competition (e.g. an H2H game from last season). */
+  pruneLeagueSeason(leagueId, season) {
+    if (season == null) return 0;
+    const lg = Number(leagueId);
+    let removed = 0;
+    for (const [id, m] of this.matches) {
+      if (m.leagueId === lg && m.season != null && m.season !== season) {
+        this.matches.delete(id);
+        removed++;
+      }
+    }
+    if (removed) {
+      this.version++;
+      this.updatedAt = new Date().toISOString();
+    }
+    return removed;
   }
 
   /** Persists the store; the PC and the phone app each override this. */

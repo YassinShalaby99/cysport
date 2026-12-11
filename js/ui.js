@@ -2,6 +2,7 @@
 import { icon } from './icons.js';
 import { fmtTime, countdown, fmtDay, ago } from './api.js';
 import { isFav } from './prefs.js';
+import { STANDALONE } from './runtime.js';
 
 const ESC = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ESC[c]);
@@ -26,6 +27,7 @@ export const ic = (name, cls) => raw(icon(name, cls));
 export const playerLink = (id, content, cls = '') => (id ? html`<a class="plink ${cls}" href="#/player/${id}">${content}</a>` : content);
 
 export function img(src, alt = '', cls = '') {
+  if (!src) return html`<span class="img-ph ${cls}" aria-hidden="true"></span>`;
   return html`<img src="${src}" alt="${alt}" class="${cls}" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`;
 }
 
@@ -56,10 +58,11 @@ export function scoreBlock(m) {
 }
 
 /** One match row (a link to the match page). */
-export function matchRow(m, { showLeague = false, showDate = false, league = null } = {}) {
+export function matchRow(m, { showLeague = false, showDate = false, showBadge = false, league = null } = {}) {
   const fav = isFav(m.home.id) || isFav(m.away.id);
   const lose = (side) => m.status === 'finished' && m.winner && m.winner !== 'draw' && m.winner !== side ? 'lose' : '';
   const meta = [];
+  if (showBadge && m.importance?.badge) meta.push(html`<span class="imp-tag">${ic('bolt')}${m.importance.badge}</span>`);
   if (showDate) meta.push(html`<span>${ic('calendar')}${fmtDay(m.start)}</span>`);
   if (showLeague && league) meta.push(html`<span>${img(league.logo, '', '')}${league.ar}</span>`);
   if (m.channels?.length) meta.push(html`<span class="ch">${ic('tv')}${m.channels.slice(0, 2).join(' · ')}</span>`);
@@ -82,7 +85,7 @@ export function leagueGroup(league, matches, opts = {}) {
       ${img(league.logo, league.ar)}
       <div class="t">${league.ar}<small>${league.en || ''}${league.country ? ` · ${league.country}` : ''}</small></div>
       <div class="links">
-        <a href="#/league/${league.id}/table">الترتيب</a>
+        ${league.table !== false ? html`<a href="#/league/${league.id}/table">الترتيب</a>` : ''}
         <a class="keep" href="#/league/${league.id}">${ic('chevL')}</a>
       </div>
     </div>
@@ -117,8 +120,20 @@ export function skeleton(rows = 3) {
 }
 
 export function errorState(err, retryHash = location.hash) {
-  return emptyState('wifiOff', 'تعذر تحميل البيانات', err?.message === 'Failed to fetch' ? 'الخادم غير متاح. تأكد أن CySport يعمل.' : 'حاول مرة أخرى بعد قليل.',
+  const msg = err?.message === 'Failed to fetch'
+    ? (STANDALONE ? 'تحقق من اتصالك بالإنترنت وحاول مرة أخرى.' : 'الخادم غير متاح. تأكد أن CySport يعمل.')
+    : 'حاول مرة أخرى بعد قليل.';
+  return emptyState('wifiOff', 'تعذر تحميل البيانات', msg,
     html`<a class="btn" href="${retryHash}" onclick="location.reload()">${ic('refresh')}إعادة المحاولة</a>`);
+}
+
+/** Center the active tab inside a horizontally scrollable .tabs strip (RTL-safe, no vertical scroll). */
+export function scrollActiveTab(root) {
+  const bar = root?.querySelector('.tabs');
+  const on = bar?.querySelector('a.on');
+  if (!bar || !on) return;
+  const delta = (on.getBoundingClientRect().left + on.offsetWidth / 2) - (bar.getBoundingClientRect().left + bar.clientWidth / 2);
+  bar.scrollLeft += delta;
 }
 
 export function toast(msg) {

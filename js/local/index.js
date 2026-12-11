@@ -9,12 +9,14 @@ import { createRoutes } from '../../core/routes.js';
 import { createFeed } from './feed.js';
 import { createLocalPrefs } from './prefs.js';
 import { createSyncQueue } from './queue.js';
+import { createLocalVideoFinder } from './youtube.js';
 import { openKv } from './db.js';
 
 const SAVE_EVERY_MS = 60_000;
 const KEEP_COPIES_MS = 3 * 24 * 3600_000;
 const QUEUE_EVERY_MS = 10 * 60_000;
 const FIRST_TICK_WAIT_MS = 8000;
+const NEEDS_TICK = /^\/api\/(matches|live|calendar|teams|search)$/;
 const LEAGUE_MATCHES = /^\/api\/league\/(\d+)\/matches$/;
 const log = (...a) => console.debug('[cysport]', ...a);
 
@@ -50,8 +52,9 @@ export async function start() {
     if (!saveTimer) saveTimer = setTimeout(flush, Math.max(0, lastSave + SAVE_EVERY_MS - Date.now()));
   };
 
-  // ---------- live scores, the season queue and the routes ----------
+  // ---------- live scores, the season queue, YouTube finder and the routes ----------
   const prefs = createLocalPrefs(localStorage);
+  const videoFinder = createLocalVideoFinder(localStorage, { log });
   let firstTick;
   const ticked = new Promise((r) => { firstTick = r; });
   const live = startLive(store, {
@@ -60,9 +63,15 @@ export async function start() {
   const queue = createSyncQueue({
     store, leagues: LEAGUE_IDS, syncLeague: (id) => syncLeague(id, { fetchJson: feed.fetchJson }),
   });
+  const health = () => {
+    const h = feed.health();
+    return navigator.onLine === false ? { ...h, ok: false } : h;
+  };
   const routes = createRoutes({
-    store, fetchJson: feed.fetchJson, health: feed.health, live, prefs,
-    prefsExtra: async () => ({ canEdit: true, autostart: null, lanUrls: [], app: true }),
+    store, fetchJson: feed.fetchJson, health, live, prefs,
+    findVideo: (m) => videoFinder.find(m),
+    findLive: (m) => videoFinder.findLive(m),
+    prefsExtra: async () => ({ canEdit: true, autostart: null, lanUrls: [], app: true, youtube: videoFinder.status() }),
   });
 
   // Save as soon as a pass ends, so a finished season never waits on the once-a-minute save.
@@ -96,8 +105,19 @@ export async function start() {
       kick();
       return { status: 200, body: { ok: true, data: queue.progress() } };
     }
-    // First launch: today's games come with the first live update (a second or so), so wait for it.
-    if (!store.matches.size) await Promise.race([ticked, new Promise((r) => setTimeout(r, FIRST_TICK_WAIT_MS))]);
+    if (method === 'POST' && pathname === '/api/settings') {
+      if (typeof body?.youtubeKey === 'string') {
+        const res = await videoFinder.setKey(body.youtubeKey);
+        if (!res.ok) return { status: 400, body: { ok: false, error: `youtube: ${res.error}` } };
+      }
+      const r = await routes.handle('/api/prefs');
+      return { status: r.status, body: JSON.parse(JSON.stringify(r.body)) };
+    }
+    // First launch: today's games come with the first live update (a second or so), so only match-list
+    // routes wait for it; prefs, settings, status and direct match/team/player pages open at once.
+    if (!store.matches.size && method === 'GET' && NEEDS_TICK.test(pathname)) {
+      await Promise.race([ticked, new Promise((r) => setTimeout(r, FIRST_TICK_WAIT_MS))]);
+    }
     const lm = method === 'GET' && LEAGUE_MATCHES.exec(pathname);
     if (lm && LEAGUE_IDS.includes(Number(lm[1]))) await queue.ensure(Number(lm[1]));
     const r = await routes.handle(path, { method, body });

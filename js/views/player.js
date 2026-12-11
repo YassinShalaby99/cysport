@@ -1,7 +1,7 @@
 // Player page: profile, this season's stats per competition, recent games, career.
 // A coach gets the same page: their team's results instead of stats, their appointments and titles.
 import { get, fmtDay, MONTHS } from '../api.js';
-import { html, ic, img, mount, matchRow, emptyState, errorState, skeleton, newsBlock, formPills } from '../ui.js';
+import { html, ic, img, mount, matchRow, emptyState, errorState, skeleton, newsBlock, formPills, scrollActiveTab } from '../ui.js';
 import { ratingClass } from '../pitch.js';
 
 const TABS = [['stats', 'الإحصائيات', 'chart'], ['matches', 'المباريات', 'calendar'], ['career', 'المسيرة', 'trophy'], ['news', 'الأخبار', 'news']];
@@ -9,7 +9,7 @@ const TABS = [['stats', 'الإحصائيات', 'chart'], ['matches', 'المب�
 /** "2022-07-01" → "يوليو 2022". */
 const monthYear = (iso) => {
   const [y, m] = String(iso || '').split('-').map(Number);
-  return y && m ? `${MONTHS[m - 1]} ${y}` : '';
+  return y && m >= 1 && m <= 12 ? `${MONTHS[m - 1]} ${y}` : '';
 };
 
 export async function render(el, params, ctx) {
@@ -27,7 +27,7 @@ export async function render(el, params, ctx) {
   }
   if (!ctx.alive()) return null;
 
-  const p = d.player;
+  let p = d.player;
   ctx.setTitle(p.name);
   // No season stats (always so for a coach): no stats tab.
   const tabs = () => TABS.filter(([k]) => k !== 'stats' || d.player.seasons.length);
@@ -182,6 +182,7 @@ export async function render(el, params, ctx) {
   }
   function drawAll() {
     mount(el, html`${heroHtml()}${tabsHtml()}<div id="pbody" class="pane"></div>`);
+    scrollActiveTab(el);
     fill();
   }
   drawAll();
@@ -190,10 +191,11 @@ export async function render(el, params, ctx) {
     update(next) {
       tab = pick(next.tab);
       el.querySelectorAll('#ptabs a').forEach((a) => a.classList.toggle('on', a.getAttribute('href').endsWith(`/${tab}`)));
+      scrollActiveTab(el);
       fill();
     },
     async refresh() {
-      try { d = await get(`/api/player/${params.id}`, { force: true }); if (ctx.alive()) drawAll(); } catch { /* keep */ }
+      try { d = await get(`/api/player/${params.id}`, { force: true }); p = d.player; if (ctx.alive()) drawAll(); } catch { /* keep */ }
     },
   };
 }

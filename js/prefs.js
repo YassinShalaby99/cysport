@@ -2,6 +2,7 @@
 // used for goal alerts); this device keeps a copy for instant display. Theme and the day filter
 // stay on this device only.
 import { getRaw, post } from './api.js';
+import { STANDALONE } from './runtime.js';
 
 const KEY = 'cysport.prefs.v1';
 const listeners = new Set();
@@ -35,7 +36,7 @@ export function toggleFav(team) {
   post('/api/favorites', { ...entry(team), on }).catch(async () => {
     apply(!on);
     const { toast } = await import('./ui.js');
-    toast('تعذر حفظ المفضلة، تحقق من اتصالك بالكمبيوتر');
+    toast(STANDALONE ? 'تعذر حفظ المفضلة' : 'تعذر حفظ المفضلة، تحقق من اتصالك بالكمبيوتر');
   });
   return on;
 }

@@ -36,8 +36,9 @@ export async function render(el, _params, ctx) {
   let follow = null;
   const favChip = (t) => html`<a class="chip" href="#/team/${t.id}">${img(t.logo, t.name)}${t.name}</a>`;
 
-  // The phone app has no goal alerts, Windows start or phone address: its own favourites and season instead.
+  // The phone app has no goal alerts, Windows start or phone address: its own favourites, YouTube key and season instead.
   function drawApp() {
+    const typed = el.querySelector('#ytKey')?.value || '';
     const favs = p.favTeams;
     const st = status?.store;
     const sync = status?.sync;
@@ -49,7 +50,7 @@ export async function render(el, _params, ctx) {
           : m.error ? html`<span class="warn">تعذر التحميل، سيُعاد المحاولة</span>` : 'لم تُحمَّل بعد';
       return html`<a class="set-row comp" href="#/league/${l.id}">${img(l.logo, l.ar)}<div><b>${l.ar}</b><small>${state}</small></div></a>`;
     };
-    mount(el, html`<div class="page-head"><h1>${ic('gear')}الإعدادات</h1><span class="sub">البيانات والمفضلة</span></div>
+    mount(el, html`<div class="page-head"><h1>${ic('gear')}الإعدادات</h1><span class="sub">البيانات والملخصات والمفضلة</span></div>
 
       <section class="card-block set-card">
         <div class="set-head">${ic('star')}<div><h2>فرقك المفضلة</h2>
@@ -59,6 +60,8 @@ export async function render(el, _params, ctx) {
           : html`<span class="lbl">لم تختر فرقاً مفضلة بعد. اضغط النجمة في صفحة أي فريق أو مباراة.</span>`}
           <a class="chip ghost" href="#/favorites">${ic('star')}إدارة المفضلة</a></div></div>
       </section>
+
+      ${p.youtube ? youtubeSection(p.youtube, false, true) : ''}
 
       <section class="card-block set-card">
         <div class="set-head">${ic('database')}<div><h2>البيانات</h2>
@@ -73,13 +76,14 @@ export async function render(el, _params, ctx) {
         <div class="set-list comps">${ctx.leagues.map(comp)}</div>
       </section>`);
     el.querySelector('#syncNow').addEventListener('click', syncNow);
+    wireYoutube(typed);
     // While the season downloads, follow it here (the page polls only when matches change).
     clearTimeout(follow);
     if (sync && sync.done < sync.total) {
       follow = setTimeout(async () => {
         if (!ctx.alive()) return;
         status = await get('/api/status', { force: true }).catch(() => status);
-        if (ctx.alive()) draw();
+        if (ctx.alive() && document.activeElement?.id !== 'ytKey') draw();
       }, 3000);
     }
   }
@@ -99,6 +103,7 @@ export async function render(el, _params, ctx) {
 
   function draw() {
     if (p.app) return drawApp();
+    const typed = el.querySelector('#ytKey')?.value || '';
     const a = p.settings?.alerts || {};
     const off = !p.canEdit;
     const favs = p.favTeams;
@@ -128,6 +133,8 @@ export async function render(el, _params, ctx) {
           ${p.autostart === null ? html`<span class="sub">غير متاح</span>` : sw('autostart', p.autostart, off, 'التشغيل مع ويندوز')}</div>
       </section>
 
+      ${p.youtube ? youtubeSection(p.youtube, off) : ''}
+
       <section class="card-block set-card">
         <div class="set-head">${ic('phone')}<div><h2>على هاتفك</h2>
           <p>افتح هذا الرابط في متصفح الهاتف وهو على نفس شبكة الواي فاي، ثم "إضافة إلى الشاشة الرئيسية".</p></div></div>
@@ -148,6 +155,53 @@ export async function render(el, _params, ctx) {
 
     el.querySelectorAll('input[data-key]').forEach((input) => input.addEventListener('change', () => save(input)));
     el.querySelector('#testAlert')?.addEventListener('click', testAlert);
+    wireYoutube(typed);
+  }
+
+  function wireYoutube(typed) {
+    const keyBox = el.querySelector('#ytKey');
+    if (keyBox) {
+      keyBox.value = typed;
+      keyBox.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveKey(keyBox.value.trim()); });
+      el.querySelector('#ytSave').addEventListener('click', () => saveKey(keyBox.value.trim()));
+    }
+    el.querySelector('#ytRemove')?.addEventListener('click', () => saveKey(''));
+  }
+
+  // ---------- YouTube highlights & live lookup (key stays strictly on this device, never shown again) ----------
+  function youtubeSection(yt, off, phone = false) {
+    const where = phone ? 'يبقى على هذا الهاتف فقط' : 'يبقى على هذا الكمبيوتر فقط';
+    return html`<section class="card-block set-card">
+        <div class="set-head">${ic('play')}<div><h2>ملخصات وبث يوتيوب</h2>
+          <p>للمباريات المنتهية التي لا يرفق لها 365Scores فيديو، يبحث CySport في يوتيوب تلقائياً بعد نهاية المباراة (كل 15 دقيقة في الساعات الأولى) مع أولوية القنوات الرسمية، كما يتيح فحص البث الرسمي المباشر على يوتيوب أثناء المباريات. يحتاج مفتاح Google API مجانياً ${where} ويكفي لـ ${yt.limit} بحثاً في اليوم.</p></div></div>
+        <div class="set-foot">${yt.set
+          ? html`<span class="lbl">مفعّل · ${yt.today} من ${yt.limit} بحثاً اليوم</span>${off ? '' : html`<button class="btn" id="ytRemove">${ic('x')}إزالة المفتاح</button>`}`
+          : off ? html`<span class="lbl">غير مفعّل</span>`
+            : html`<input class="key-input" id="ytKey" type="password" autocomplete="off" spellcheck="false" dir="ltr" placeholder="مفتاح Google API" aria-label="مفتاح Google API"><button class="btn primary" id="ytSave">حفظ المفتاح</button>`}</div>
+      </section>`;
+  }
+
+  async function saveKey(value) {
+    if (busy) return;
+    if (value === '' && !p.youtube?.set) { toast('الصق المفتاح أولاً'); return; }
+    busy = true;
+    const btn = el.querySelector(value ? '#ytSave' : '#ytRemove');
+    if (btn) btn.disabled = true;
+    try {
+      const next = await post('/api/settings', { youtubeKey: value });
+      p = next;
+      const box = el.querySelector('#ytKey');
+      if (box) box.value = '';
+      toast(value ? 'تم حفظ المفتاح: ستظهر الملخصات في صفحات المباريات المنتهية' : 'تمت إزالة المفتاح');
+    } catch (err) {
+      toast(err.status === 403 ? 'تُغيَّر الإعدادات من الكمبيوتر فقط'
+        : /rejected/.test(err.message) ? 'رفضت Google هذا المفتاح. تأكد من تفعيل YouTube Data API v3 في مشروعه'
+          : /format/.test(err.message) ? 'هذا لا يبدو مفتاح Google API' : 'تعذر حفظ المفتاح، تحقق من الاتصال');
+    } finally {
+      busy = false;
+      if (btn) btn.disabled = false;
+    }
+    if (ctx.alive()) draw();
   }
 
   async function save(input) {
@@ -156,8 +210,7 @@ export async function render(el, _params, ctx) {
     const k = input.dataset.key;
     const body = k === 'autostart' ? { autostart: input.checked } : { alerts: { [k]: input.checked } };
     try {
-      const next = await post('/api/settings', body);
-      p = { ...next, favTeams: p.favTeams };
+      p = await post('/api/settings', body);
       if (k === 'autostart') toast(p.autostart ? 'سيعمل CySport مع بدء تشغيل ويندوز' : 'لن يعمل CySport تلقائياً مع ويندوز');
     } catch (err) {
       input.checked = !input.checked;
@@ -185,5 +238,11 @@ export async function render(el, _params, ctx) {
   await load();
   if (!ctx.alive()) return;
   draw();
-  return { refresh: async () => { await load(); if (ctx.alive()) draw(); } };
+  return {
+    async refresh() {
+      if (document.activeElement?.id === 'ytKey') return;
+      try { await load(); if (ctx.alive() && document.activeElement?.id !== 'ytKey') draw(); } catch { /* keep current */ }
+    },
+    destroy: () => clearTimeout(follow),
+  };
 }

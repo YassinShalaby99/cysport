@@ -19,13 +19,23 @@ function footer(tie) {
   const [g0, g1] = tie.games;
   if (g1) {
     // Two legs: each its own link, with its score from the first-named side.
-    return html`<div class="tie-foot legs">${tie.games.map((g, i) => html`<a href="#/match/${g.id}" class="${g.status === 'live' ? 'live' : ''}">${i ? 'إياب' : 'ذهاب'}
-      ${g.status === 'scheduled' ? html`<span>${fmtDayShort(g.start)}</span>` : html`<span class="ltr">${goalsOf(g, tie.home?.id)}-${goalsOf(g, tie.away?.id)}</span>`}</a>`)}</div>`;
+    return html`<div class="tie-foot legs">${tie.games.map((g, i) => {
+      const scored = g.homeScore != null && g.awayScore != null && (g.status === 'live' || g.status === 'finished' || g.status === 'suspended');
+      const tail = scored
+        ? html`<span class="ltr">${goalsOf(g, tie.home?.id)}-${goalsOf(g, tie.away?.id)}</span>`
+        : g.status === 'postponed' ? html`<span class="warn">تأجلت</span>`
+          : g.status === 'cancelled' ? html`<span class="warn">ألغيت</span>`
+            : html`<span>${fmtDayShort(g.start)}</span>`;
+      return html`<a href="#/match/${g.id}" class="${g.status === 'live' ? 'live' : ''}">${i ? 'إياب' : 'ذهاب'} ${tail}</a>`;
+    })}</div>`;
   }
   if (g0?.status === 'live') return html`<div class="tie-foot live"><span class="dot"></span>${g0.minute || 'مباشر'}</div>`;
   if (g0?.status === 'finished') {
-    const p = tie.home && tie.away ? [pensOf(g0, tie.home.id), pensOf(g0, tie.away.id)] : [null, null];
+    const p = Array.isArray(tie.pens) && tie.pens.length === 2
+      ? tie.pens
+      : (tie.home && tie.away ? [pensOf(g0, tie.home.id), pensOf(g0, tie.away.id)] : [null, null]);
     if (p[0] !== null && p[1] !== null) return html`<div class="tie-foot">ترجيح <span class="ltr">${p[0]}-${p[1]}</span></div>`;
+    if (g0.statusText && g0.statusText !== 'انتهت') return html`<div class="tie-foot">${g0.statusText}</div>`;
     return html`<div class="tie-foot">${fmtDayShort(g0.start)}</div>`;
   }
   if (g0?.status === 'postponed') return html`<div class="tie-foot warn">تأجلت</div>`;
