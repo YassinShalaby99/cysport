@@ -330,15 +330,7 @@ export async function render(el, params, ctx) {
   // Keep playing videos or an open 2D live tracker alive across 15s background score refreshes.
   const playing = () => Boolean(el.querySelector('#hl iframe, #trackerBox iframe'));
 
-  function drawAll() {
-    mount(el, html`${hero()}${watchBlock(d, { hasYtKey })}${liveTrackerCard(d)}${highlightsBlock(d)}${tabsBar()}<div id="paneBody" class="pane"></div>`);
-    scrollActiveTab(el);
-    el.querySelector('.hl-play')?.addEventListener('click', (e) => openPlayer(e.currentTarget));
-    wireWatchBlock(el, d);
-    wireLiveTracker(el);
-    drawBody();
-    ensureStandings();
-    ensureNews();
+  function wireHero() {
     el.querySelectorAll('[data-fav]').forEach((b) => b.addEventListener('click', () => {
       const t = b.dataset.fav === 'home' ? d.home : d.away;
       const on = toggleFav(t);
@@ -349,15 +341,34 @@ export async function render(el, params, ctx) {
     el.querySelector('#share')?.addEventListener('click', () => refresh(true));
   }
 
+  function drawAll() {
+    mount(el, html`<div id="matchHero">${hero()}</div>${watchBlock(d, { hasYtKey })}${liveTrackerCard(d)}${highlightsBlock(d)}${tabsBar()}<div id="paneBody" class="pane"></div>`);
+    scrollActiveTab(el);
+    el.querySelector('.hl-play')?.addEventListener('click', (e) => openPlayer(e.currentTarget));
+    wireWatchBlock(el, d);
+    wireLiveTracker(el);
+    drawBody();
+    ensureStandings();
+    ensureNews();
+    wireHero();
+  }
+
   async function refresh(manual = false) {
     try {
       const before = `${d.status}|${d.homeScore}|${d.awayScore}|${d.events.length}`;
       await load(true);
       if (!ctx.alive()) return;
       has.events = d.events.length > 0; has.lineups = Boolean(d.lineups); has.stats = d.stats.length > 0 || (d.shots?.length > 0); has.h2h = d.h2h.length > 0 || d.form.home.length > 0;
-      // Data refreshes come often on match days; redrawing now would stop the video.
-      if (!manual && playing()) return;
       const after = `${d.status}|${d.homeScore}|${d.awayScore}|${d.events.length}`;
+      // While commentary audio, highlights or the 2D pitch is open, update only the hero & active tab
+      // so the live score, clock and shot map stay fresh without interrupting playback.
+      if (!manual && playing()) {
+        const heroWrap = el.querySelector('#matchHero');
+        if (heroWrap) { mount(heroWrap, hero()); wireHero(); }
+        drawBody();
+        if (before !== after && d.homeScore !== null) el.querySelector('.h-score')?.classList.add('flash');
+        return;
+      }
       const y = window.scrollY;
       drawAll();
       window.scrollTo({ top: y });

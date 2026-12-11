@@ -193,18 +193,19 @@ export function createRoutes({
     return ok(d, stale);
   }
 
-  /** On-demand official YouTube Live stream check for a currently live match (uses the user's YouTube key). */
-  async function matchLiveVideo(p) {
+  /** On-demand official YouTube Live or live Arabic commentary check for a currently live match. */
+  async function matchLiveVideo(p, url) {
     const id = Number(p.id);
     const known = store.get(id);
     if (!known) return fail(404, 'match not found');
-    if (known.status !== 'live') return ok({ video: null, reason: 'not-live' });
-    if (!findLive) return ok({ video: null, reason: 'no-key' });
+    const mode = url.searchParams.get('mode') === 'commentary' ? 'commentary' : 'official';
+    if (known.status !== 'live') return ok({ video: null, mode, reason: 'not-live' });
+    if (!findLive) return ok({ video: null, mode, reason: 'no-key' });
     let timer;
     const late = new Promise((r) => { timer = setTimeout(() => r(null), 6000); });
-    const video = await Promise.race([findLive(known), late]).catch(() => null);
+    const video = await Promise.race([findLive(known, { mode }), late]).catch(() => null);
     clearTimeout(timer);
-    return ok({ video: video || null });
+    return ok({ video: video || null, mode });
   }
 
   async function standings(p) {

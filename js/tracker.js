@@ -29,26 +29,35 @@ export function liveTrackerCard(d) {
   </div>`;
 }
 
+/** Opens a specific live tracker widget ('lmt' or 'momentum') inside #trackerCard if available. */
+export function openLiveWidget(root, kind = 'lmt') {
+  const card = root.querySelector('#trackerCard');
+  if (!card) return false;
+  const btn = card.querySelector(`[data-widget="${kind}"]`) || card.querySelector('[data-widget]');
+  if (!btn) return false;
+  const url = withTheme(btn.dataset.url);
+  const box = card.querySelector('#trackerBox');
+  if (!url || !box) return false;
+  card.querySelectorAll('[data-widget]').forEach((b) => b.classList.toggle('primary', b === btn));
+  box.innerHTML = '';
+  const wrap = document.createElement('div');
+  wrap.className = `tracker-frame ${btn.dataset.widget === 'momentum' ? 'mom' : 'lmt'}`;
+  const iframe = document.createElement('iframe');
+  iframe.src = url;
+  iframe.title = btn.dataset.widget === 'momentum' ? 'موجة الزخم المباشر' : 'الملعب التفاعلي المباشر';
+  iframe.referrerPolicy = 'no-referrer';
+  iframe.loading = 'eager';
+  wrap.append(iframe);
+  box.append(wrap);
+  return true;
+}
+
 /** Wires tap-to-open for the 2D live pitch and momentum widgets. */
 export function wireLiveTracker(root) {
   const card = root.querySelector('#trackerCard');
   if (!card) return;
   card.querySelectorAll('[data-widget]').forEach((btn) => btn.addEventListener('click', () => {
-    const kind = btn.dataset.widget;
-    const url = withTheme(btn.dataset.url);
-    const box = card.querySelector('#trackerBox');
-    if (!url || !box) return;
-    card.querySelectorAll('[data-widget]').forEach((b) => b.classList.toggle('primary', b === btn));
-    box.innerHTML = '';
-    const wrap = document.createElement('div');
-    wrap.className = `tracker-frame ${kind === 'momentum' ? 'mom' : 'lmt'}`;
-    const iframe = document.createElement('iframe');
-    iframe.src = url;
-    iframe.title = kind === 'momentum' ? 'موجة الزخم المباشر' : 'الملعب التفاعلي المباشر';
-    iframe.referrerPolicy = 'no-referrer';
-    iframe.loading = 'eager';
-    wrap.append(iframe);
-    box.append(wrap);
+    openLiveWidget(root, btn.dataset.widget);
   }));
 }
 

@@ -173,7 +173,7 @@ export async function render(el, _params, ctx) {
     const where = phone ? 'يبقى على هذا الهاتف فقط' : 'يبقى على هذا الكمبيوتر فقط';
     return html`<section class="card-block set-card">
         <div class="set-head">${ic('play')}<div><h2>ملخصات وبث يوتيوب</h2>
-          <p>للمباريات المنتهية التي لا يرفق لها 365Scores فيديو، يبحث CySport في يوتيوب تلقائياً بعد نهاية المباراة (كل 15 دقيقة في الساعات الأولى) مع أولوية القنوات الرسمية، كما يتيح فحص البث الرسمي المباشر على يوتيوب أثناء المباريات. يحتاج مفتاح Google API مجانياً ${where} ويكفي لـ ${yt.limit} بحثاً في اليوم.</p></div></div>
+          <p>للمباريات المنتهية التي لا يرفق لها 365Scores فيديو، يبحث CySport في يوتيوب تلقائياً بعد نهاية المباراة (كل 15 دقيقة في الساعات الأولى) مع أولوية القنوات الرسمية، كما يتيح تشغيل البث الرسمي والتعليق الصوتي المباشر على يوتيوب أثناء المباريات. يحتاج مفتاح Google API مجانياً ${where} ويكفي لـ ${yt.limit} بحثاً في اليوم.</p></div></div>
         <div class="set-foot">${yt.set
           ? html`<span class="lbl">مفعّل · ${yt.today} من ${yt.limit} بحثاً اليوم</span>${off ? '' : html`<button class="btn" id="ytRemove">${ic('x')}إزالة المفتاح</button>`}`
           : off ? html`<span class="lbl">غير مفعّل</span>`

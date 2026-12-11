@@ -70,7 +70,7 @@ export async function start() {
   const routes = createRoutes({
     store, fetchJson: feed.fetchJson, health, live, prefs,
     findVideo: (m) => videoFinder.find(m),
-    findLive: (m) => videoFinder.findLive(m),
+    findLive: (m, opts) => videoFinder.findLive(m, opts),
     prefsExtra: async () => ({ canEdit: true, autostart: null, lanUrls: [], app: true, youtube: videoFinder.status() }),
   });
 

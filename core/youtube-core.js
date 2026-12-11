@@ -13,6 +13,11 @@ const REJECT_WORDS = [
   'prediction', 'preview', 'press conference', 'fifa', 'fc 24', 'fc 25', 'fc 26', 'efootball', 'pes ', 'gameplay', 'reaction', 'رده فعل',
 ];
 const LIVE_WORDS = ['مباشر', 'بث', 'live', 'مباراه', 'match', 'vs', 'ضد'];
+const COMMENTARY_WORDS = [
+  'تعليق', 'صوتي', 'راديو', 'اذاعه', 'معلق', 'استوديو', 'تحليل', 'رده فعل', 'بث مباشر',
+  'watchalong', 'watch along', 'commentary', 'radio',
+];
+const GAMING_RE = /fifa|fc 2[456]|efootball|pes |gameplay|ps5|xbox|فيفا|بيس/i;
 const OFFICIAL_CHANNELS = [
   'bein', 'on sport', 'ontime', 'on time', 'اون سبورت', 'اون تايم', 'ثمانيه', 'thmanyah', 'ssc',
   'premier league', 'laliga', 'la liga', 'bundesliga', 'serie a', 'ligue 1', 'uefa', 'caf', 'afc', 'fifa',
@@ -97,13 +102,51 @@ export function pickLiveVideo(items, m) {
     const id = it?.id?.videoId;
     if (!/^[A-Za-z0-9_-]{11}$/.test(id || '')) continue;
     const title = normalizeAr(decodeHtml(it.snippet?.title));
-    if (/fifa|fc 2[456]|efootball|pes |gameplay/.test(title)) continue;
+    if (GAMING_RE.test(title)) continue;
     if (!matchesTeam(title, m.home) || !matchesTeam(title, m.away)) continue;
     if (!LIVE_WORDS.some((w) => title.includes(w)) && it.snippet?.liveBroadcastContent !== 'live') continue;
-    if (isOfficialChannel(it.snippet?.channelTitle)) return { id, channel: decodeHtml(it.snippet?.channelTitle || ''), official: true };
-    if (!fallback) fallback = { id, channel: decodeHtml(it.snippet?.channelTitle || ''), official: false };
+    const channel = decodeHtml(it.snippet?.channelTitle || '');
+    const rawTitle = decodeHtml(it.snippet?.title || '');
+    if (isOfficialChannel(it.snippet?.channelTitle)) return { id, channel, title: rawTitle, mode: 'official', official: true };
+    if (!fallback) fallback = { id, channel, title: rawTitle, mode: 'official', official: false };
   }
   return fallback;
+}
+
+/**
+ * Picks a live Arabic commentary / radio / watch-along YouTube stream matching both teams.
+ * Prefers explicit commentary/radio/watch-along streams and official sports/radio channels,
+ * while rejecting FIFA/PES gaming streams.
+ */
+export function pickCommentaryVideo(items, m) {
+  let best = null;
+  let bestRank = -1;
+  for (const it of items || []) {
+    const id = it?.id?.videoId;
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id || '')) continue;
+    const title = normalizeAr(decodeHtml(it.snippet?.title));
+    if (GAMING_RE.test(title)) continue;
+    if (!matchesTeam(title, m.home) || !matchesTeam(title, m.away)) continue;
+    const isLive = it.snippet?.liveBroadcastContent === 'live'
+      || LIVE_WORDS.some((w) => title.includes(w))
+      || COMMENTARY_WORDS.some((w) => title.includes(w));
+    if (!isLive) continue;
+    const hasComm = COMMENTARY_WORDS.some((w) => title.includes(w));
+    const official = isOfficialChannel(it.snippet?.channelTitle);
+    const rank = (hasComm ? 2 : 0) + (official ? 1 : 0);
+    if (rank > bestRank) {
+      bestRank = rank;
+      best = {
+        id,
+        channel: decodeHtml(it.snippet?.channelTitle || ''),
+        title: decodeHtml(it.snippet?.title || ''),
+        mode: 'commentary',
+        official,
+      };
+      if (rank === 3) return best;
+    }
+  }
+  return best;
 }
 
 /**
@@ -197,27 +240,32 @@ export function createVideoFinderCore({
   }
 
   /**
-   * On-demand lookup for an official YouTube Live broadcast of a currently live game (cached 15 min).
+   * On-demand lookup for a currently live YouTube broadcast or live Arabic commentary stream (cached 15 min per mode).
    */
-  async function findLive(m) {
+  async function findLive(m, { mode = 'official' } = {}) {
     if (!key || !m || m.status !== 'live') return null;
-    const hit = cache.live[m.id];
+    const kind = mode === 'commentary' ? 'commentary' : 'official';
+    const cacheKey = `${m.id}:${kind}`;
+    const hit = cache.live[cacheKey] || (kind === 'official' ? cache.live[m.id] : null);
     if (hit && now() - hit.at < 15 * MIN) return hit.video || null;
-    if (liveInflight.has(m.id)) return liveInflight.get(m.id);
+    if (liveInflight.has(cacheKey)) return liveInflight.get(cacheKey);
     const job = (async () => {
+      const q = kind === 'commentary'
+        ? `بث مباشر تعليق ${m.home.name} ${m.away.name}`
+        : `بث مباشر ${m.home.name} ${m.away.name}`;
       const r = await runSearch({
-        q: `بث مباشر ${m.home.name} ${m.away.name}`,
+        q,
         eventType: 'live',
         relevanceLanguage: 'ar',
         regionCode: 'EG',
       });
       if (r.items === null) return null;
-      const video = pickLiveVideo(r.items, m);
-      cache.live[m.id] = { video, at: now() };
+      const video = kind === 'commentary' ? pickCommentaryVideo(r.items, m) : pickLiveVideo(r.items, m);
+      cache.live[cacheKey] = { video, at: now() };
       save();
       return video;
-    })().finally(() => liveInflight.delete(m.id));
-    liveInflight.set(m.id, job);
+    })().finally(() => liveInflight.delete(cacheKey));
+    liveInflight.set(cacheKey, job);
     return job;
   }
 
